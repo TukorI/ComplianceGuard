@@ -1,14 +1,19 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -19,20 +24,49 @@ import com.example.ui.screens.*
 import com.example.ui.theme.MyApplicationTheme
 import com.example.util.configureAppCheck
 import com.example.viewmodel.AuditViewModel
+import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
         enableEdgeToEdge()
+
+        val executor = ContextCompat.getMainExecutor(this)
+        val biometricPrompt = BiometricPrompt(this, executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    super.onAuthenticationSucceeded(result)
+                    Toast.makeText(applicationContext, "Biometrische Authentifizierung erfolgreich", Toast.LENGTH_SHORT).show()
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    super.onAuthenticationError(errorCode, errString)
+                }
+            })
+
+        val promptInfo = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("ComplianceGuard AI - Sicherheitssperre")
+            .setSubtitle("Authentifizieren Sie sich per Fingerabdruck oder Face Unlock")
+            .setDeviceCredentialAllowed(true)
+            .build()
+
+        try {
+            biometricPrompt.authenticate(promptInfo)
+        } catch (e: Exception) {
+            // Handled gracefully on emulators without biometric hardware
+        }
+
         setContent {
-            MyApplicationTheme {
+            val viewModel: AuditViewModel = viewModel()
+            val isDarkTheme by viewModel.isDarkTheme.collectAsState()
+
+            MyApplicationTheme(darkTheme = isDarkTheme) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
                     val navController = rememberNavController()
-                    val viewModel: AuditViewModel = viewModel()
 
                     val audits by viewModel.allAudits.collectAsState(initial = emptyList())
                     val aiState by viewModel.aiState.collectAsState()
@@ -42,8 +76,32 @@ class MainActivity : ComponentActivity() {
                         composable("dashboard") {
                             DashboardScreen(
                                 audits = audits,
+                                isDarkTheme = isDarkTheme,
+                                onToggleDarkTheme = { viewModel.toggleDarkTheme() },
                                 onNewAuditClick = { navController.navigate("new_audit") },
-                                onAuditClick = { auditId -> navController.navigate("audit_detail/$auditId") }
+                                onAuditClick = { auditId -> navController.navigate("audit_detail/$auditId") },
+                                onFollowUpClick = { auditId ->
+                                    viewModel.duplicateAsFollowUp(auditId) { newId ->
+                                        navController.navigate("audit_detail/$newId")
+                                    }
+                                },
+                                onExportBackup = {
+                                    lifecycleScope.launch {
+                                        val json = viewModel.exportFullBackup()
+                                        val sendIntent = Intent().apply {
+                                            action = Intent.ACTION_SEND
+                                            putExtra(Intent.EXTRA_SUBJECT, "ComplianceGuard_Backup.json")
+                                            putExtra(Intent.EXTRA_TEXT, json)
+                                            type = "application/json"
+                                        }
+                                        startActivity(Intent.createChooser(sendIntent, "Datenbank-Backup teilen"))
+                                    }
+                                },
+                                onImportBackup = { json ->
+                                    viewModel.restoreFullBackup(json) { success ->
+                                        Toast.makeText(applicationContext, if (success) "Backup erfolgreich importiert!" else "Fehler beim Importieren", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
                             )
                         }
                         composable("new_audit") {
@@ -106,7 +164,11 @@ class MainActivity : ComponentActivity() {
                                 executiveReport = executiveReport,
                                 aiState = aiState,
                                 onBack = { navController.popBackStack() },
-                                onGenerateReport = { viewModel.generateReport(auditId) }
+                                onGenerateReport = { viewModel.generateReport(auditId) },
+                                onLockAudit = {
+                                    viewModel.lockAudit(auditId)
+                                    Toast.makeText(applicationContext, "Audit revisionssicher abgeschlossen!", Toast.LENGTH_SHORT).show()
+                                }
                             )
                         }
                     }

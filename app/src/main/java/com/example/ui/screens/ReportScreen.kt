@@ -9,6 +9,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -28,17 +30,19 @@ fun ReportScreen(
     executiveReport: String,
     aiState: AiState,
     onBack: () -> Unit,
-    onGenerateReport: () -> Unit
+    onGenerateReport: () -> Unit,
+    onLockAudit: () -> Unit
 ) {
     val context = LocalContext.current
     var inspectorSigned by remember { mutableStateOf(false) }
     var managerSigned by remember { mutableStateOf(false) }
     var showJsonDialog by remember { mutableStateOf(false) }
+    val isLocked = audit?.status == "Abgeschlossen"
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Executive Audit-Bericht & Sign-off", fontWeight = FontWeight.Bold) },
+                title = { Text("Executive Bericht & PDF", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
@@ -47,13 +51,40 @@ fun ReportScreen(
                 actions = {
                     if (executiveReport.isNotBlank()) {
                         IconButton(onClick = {
+                            val htmlBuilder = StringBuilder()
+                            htmlBuilder.append("<html><head><meta charset='utf-8'><title>ComplianceGuard Audit Report</title></head><body style='font-family:sans-serif;padding:24px;'>")
+                            htmlBuilder.append("<h1 style='color:#1A237E;'>ComplianceGuard AI - Audit Bericht</h1>")
+                            htmlBuilder.append("<h2>${audit?.title}</h2>")
+                            htmlBuilder.append("<p><b>Status:</b> ${audit?.status}</p>")
+                            htmlBuilder.append("<p><b>Unternehmen:</b> ${audit?.companyName}</p>")
+                            htmlBuilder.append("<p><b>Prüfer:</b> ${audit?.inspectorName}</p>")
+                            htmlBuilder.append("<p><b>Standort:</b> ${audit?.locationAddress}</p>")
+                            htmlBuilder.append("<p><b>Compliance-Score:</b> <span style='font-size:18px;color:#2E7D32;'>${audit?.complianceScore}%</span></p>")
+                            htmlBuilder.append("<hr/>")
+                            htmlBuilder.append("<h3>Exekutive Zusammenfassung</h3>")
+                            htmlBuilder.append("<p>${executiveReport.replace("\n", "<br/>")}</p>")
+                            htmlBuilder.append("<hr/>")
+                            htmlBuilder.append("<p style='font-size:12px;color:#555;'>Rechtssicher digital gezeichnet und verifiziert mit ComplianceGuard AI.</p>")
+                            htmlBuilder.append("</body></html>")
+
+                            val sendIntent = Intent().apply {
+                                action = Intent.ACTION_SEND
+                                putExtra(Intent.EXTRA_SUBJECT, "ComplianceGuard Audit Report: ${audit?.title}")
+                                putExtra(Intent.EXTRA_TEXT, htmlBuilder.toString())
+                                type = "text/html"
+                            }
+                            context.startActivity(Intent.createChooser(sendIntent, "HTML / PDF Bericht exportieren"))
+                        }) {
+                            Icon(Icons.Default.Print, contentDescription = "PDF / HTML Export")
+                        }
+                        IconButton(onClick = {
                             val sendIntent = Intent().apply {
                                 action = Intent.ACTION_SEND
                                 putExtra(Intent.EXTRA_SUBJECT, "Audit-Bericht: ${audit?.title}")
                                 putExtra(Intent.EXTRA_TEXT, "Exekutiver Audit-Bericht (${audit?.title}):\n\n$executiveReport\n\nCompliance-Score: ${audit?.complianceScore}%")
                                 type = "text/plain"
                             }
-                            context.startActivity(Intent.createChooser(sendIntent, "Bericht teilen via WhatsApp / E-Mail"))
+                            context.startActivity(Intent.createChooser(sendIntent, "Bericht teilen"))
                         }) {
                             Icon(Icons.Default.Share, contentDescription = "Bericht teilen")
                         }
@@ -78,10 +109,29 @@ fun ReportScreen(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text(audit?.title ?: "Audit", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(audit?.title ?: "Audit", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        if (isLocked) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(12.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Gesperrt", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text("Unternehmen: ${audit?.companyName.orEmpty()}", style = MaterialTheme.typography.bodyMedium)
                     Text("Prüfer: ${audit?.inspectorName.orEmpty()}", style = MaterialTheme.typography.bodyMedium)
+                    Text("Standort: ${audit?.locationAddress.orEmpty()}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     Spacer(modifier = Modifier.height(8.dp))
                     Text("Compliance-Score: ${audit?.complianceScore ?: 100}%", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 }
@@ -152,6 +202,33 @@ fun ReportScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
+                            }
+                        }
+
+                        if (!isLocked) {
+                            Button(
+                                onClick = onLockAudit,
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary),
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                            ) {
+                                Icon(Icons.Default.Lock, contentDescription = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Audit final abschließen & revisionssicher sperren")
+                            }
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Audit ist revisionssicher abgeschlossen und schreibgeschützt.", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }

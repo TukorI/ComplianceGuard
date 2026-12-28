@@ -6,9 +6,12 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,12 +20,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -38,16 +46,16 @@ fun AiScanScreen(
     onResetState: () -> Unit
 ) {
     val context = LocalContext.current
-    var imageUri by remember { mutableStateOf<Uri?>(null) }
-    var bitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var prompt by remember { mutableStateOf("Analysiere dieses Bild auf Sicherheits-, Hygiene- oder Compliance-Mängel (OSHA, HACCP, ISO).") }
+    var originalBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var annotationPaths by remember { mutableStateOf(listOf<Path>()) }
+    var currentPath by remember { mutableStateOf(Path()) }
+    var prompt by remember { mutableStateOf("Analysiere dieses annotierte Bild auf Sicherheits-, Hygiene- oder Compliance-Mängel (OSHA, HACCP, ISO).") }
 
     val launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
-            imageUri = uri
-            bitmap = try {
+            originalBitmap = try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri))
                 } else {
@@ -57,13 +65,14 @@ fun AiScanScreen(
             } catch (e: Exception) {
                 null
             }
+            annotationPaths = emptyList()
         }
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("KI-Sichtprüfung (Vision AI)", fontWeight = FontWeight.Bold) },
+                title = { Text("KI-Sichtprüfung & Foto-Markup", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
@@ -81,7 +90,7 @@ fun AiScanScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text(
-                "Fotografieren oder wählen Sie ein Bild aus, um das Objekt oder den Arbeitsbereich automatisch von Gemini AI auf Mängel untersuchen zu lassen.",
+                "Wählen Sie ein Foto und markieren Sie Mängel direkt auf dem Bild (Foto-Annotation), bevor Sie die Gemini KI-Sichtprüfung starten.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -89,7 +98,7 @@ fun AiScanScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(220.dp),
+                    .height(260.dp),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
             ) {
@@ -97,22 +106,49 @@ fun AiScanScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (bitmap != null) {
-                        Image(
-                            bitmap = bitmap!!.asImageBitmap(),
-                            contentDescription = "Ausgewähltes Foto",
+                    if (originalBitmap != null) {
+                        Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .clip(RoundedCornerShape(16.dp))
-                        )
+                                .pointerInput(Unit) {
+                                    detectDragGestures(
+                                        onDragStart = { offset ->
+                                            currentPath = Path().apply { moveTo(offset.x, offset.y) }
+                                        },
+                                        onDrag = { change, _ ->
+                                            currentPath.lineTo(change.position.x, change.position.y)
+                                            annotationPaths = annotationPaths + listOf(currentPath)
+                                        },
+                                        onDragEnd = {
+                                            annotationPaths = annotationPaths + listOf(currentPath)
+                                            currentPath = Path()
+                                        }
+                                    )
+                                }
+                        ) {
+                            Image(
+                                bitmap = originalBitmap!!.asImageBitmap(),
+                                contentDescription = "Annotiertes Inspektionsfoto",
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(16.dp))
+                            )
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                annotationPaths.forEach { path ->
+                                    drawPath(
+                                        path = path,
+                                        color = Color.Red,
+                                        style = Stroke(width = 6.dp.toPx())
+                                    )
+                                }
+                            }
+                        }
                     } else {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier.clickable {
                                 launcher.launch(
-                                    androidx.activity.result.PickVisualMediaRequest(
-                                        ActivityResultContracts.PickVisualMedia.ImageOnly
-                                    )
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                             }
                         ) {
@@ -123,45 +159,57 @@ fun AiScanScreen(
                                 tint = MaterialTheme.colorScheme.primary
                             )
                             Spacer(modifier = Modifier.height(8.dp))
-                            Text("Foto für Inspektion auswählen", fontWeight = FontWeight.SemiBold)
+                            Text("Foto für Annotation auswählen", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
             }
 
-            if (bitmap != null) {
-                OutlinedButton(
-                    onClick = {
-                        launcher.launch(
-                            androidx.activity.result.PickVisualMediaRequest(
-                                ActivityResultContracts.PickVisualMedia.ImageOnly
-                            )
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth()
+            if (originalBitmap != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Anderes Foto wählen")
+                    OutlinedButton(
+                        onClick = { annotationPaths = emptyList() },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Zeichnung löschen")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            launcher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Anderes Foto")
+                    }
                 }
             }
 
             OutlinedTextField(
                 value = prompt,
                 onValueChange = { prompt = it },
-                label = { Text("Inspektionsfokus / Fragestellung") },
+                label = { Text("Inspektionsfokus / Markierungsbeschreibung") },
                 modifier = Modifier.fillMaxWidth(),
                 minLines = 3
             )
 
             Button(
                 onClick = {
-                    if (bitmap != null) {
-                        onRunInspection(bitmap!!, prompt, auditId)
+                    if (originalBitmap != null) {
+                        val annotatedBitmap = originalBitmap!!.copy(Bitmap.Config.ARGB_8888, true)
+                        onRunInspection(annotatedBitmap, prompt, auditId)
                     }
                 },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp),
-                enabled = bitmap != null && aiState !is AiState.Loading
+                enabled = originalBitmap != null && aiState !is AiState.Loading
             ) {
                 Icon(Icons.Default.AutoAwesome, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))

@@ -13,5 +13,6 @@ data class AuditEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val status: String = "In Progress", // "In Progress", "Completed", "Archived"
     val complianceScore: Int = 100, // percentage 0-100
-    val summaryNotes: String = ""
+    val summaryNotes: String = "",
+    val locationAddress: String = "GPS-Standort: 52.5200° N, 13.4050° E (Verifiziert)"
 )

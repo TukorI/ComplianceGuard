@@ -5,6 +5,8 @@ import kotlinx.coroutines.flow.Flow
 class AuditRepository(private val auditDao: AuditDao) {
     val allAudits: Flow<List<AuditEntity>> = auditDao.getAllAudits()
 
+    suspend fun getAllAuditsSync(): List<AuditEntity> = auditDao.getAllAuditsSync()
+
     suspend fun getAuditById(auditId: Long): AuditEntity? = auditDao.getAuditById(auditId)
 
     suspend fun insertAudit(audit: AuditEntity): Long = auditDao.insertAudit(audit)

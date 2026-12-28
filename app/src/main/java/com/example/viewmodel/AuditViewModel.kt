@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 
 sealed interface AiState {
     data object Idle : AiState
@@ -34,10 +36,17 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
     private val _executiveReport = MutableStateFlow<String>("")
     val executiveReport: StateFlow<String> = _executiveReport.asStateFlow()
 
+    private val _isDarkTheme = MutableStateFlow<Boolean>(false)
+    val isDarkTheme: StateFlow<Boolean> = _isDarkTheme.asStateFlow()
+
     init {
         val auditDao = AppDatabase.getDatabase(application).auditDao()
         repository = AuditRepository(auditDao)
         allAudits = repository.allAudits
+    }
+
+    fun toggleDarkTheme() {
+        _isDarkTheme.value = !_isDarkTheme.value
     }
 
     fun getItemsForAudit(auditId: Long): Flow<List<ChecklistItemEntity>> {
@@ -65,11 +74,159 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
             )
             val auditId = repository.insertAudit(audit)
 
-            // Prepopulate standard checklist items based on category
             val defaultItems = getDefaultItemsForCategory(auditId, category)
             repository.insertItems(defaultItems)
 
             onCreated(auditId)
+        }
+    }
+
+    fun lockAudit(auditId: Long) {
+        viewModelScope.launch {
+            val audit = repository.getAuditById(auditId)
+            if (audit != null) {
+                repository.updateAudit(audit.copy(status = "Abgeschlossen"))
+            }
+        }
+    }
+
+    fun duplicateAsFollowUp(auditId: Long, onCreated: (Long) -> Unit) {
+        viewModelScope.launch {
+            val parentAudit = repository.getAuditById(auditId) ?: return@launch
+            val parentItems = repository.getItemsForAuditSync(auditId)
+
+            val newAudit = AuditEntity(
+                title = "Folgeprüfung: ${parentAudit.title}",
+                category = parentAudit.category,
+                inspectorName = parentAudit.inspectorName,
+                companyName = parentAudit.companyName,
+                complianceScore = 100,
+                status = "In Progress",
+                locationAddress = parentAudit.locationAddress
+            )
+            val newAuditId = repository.insertAudit(newAudit)
+
+            val failedItems = parentItems.filter { it.status == "Failed" }
+            val itemsToInsert = if (failedItems.isNotEmpty()) {
+                failedItems.map {
+                    ChecklistItemEntity(
+                        auditId = newAuditId,
+                        question = "[Nachprüfung] ${it.question}",
+                        category = it.category,
+                        severity = it.severity,
+                        status = "Pending",
+                        notes = if (it.notes.isNotBlank()) "Vorheriger Befund: ${it.notes}" else "",
+                        deadlineDays = it.deadlineDays,
+                        photoUri = it.photoUri
+                    )
+                }
+            } else {
+                parentItems.map {
+                    ChecklistItemEntity(
+                        auditId = newAuditId,
+                        question = it.question,
+                        category = it.category,
+                        severity = it.severity,
+                        status = "Pending",
+                        notes = "",
+                        deadlineDays = it.deadlineDays
+                    )
+                }
+            }
+
+            repository.insertItems(itemsToInsert)
+            recalculateScore(newAuditId)
+            onCreated(newAuditId)
+        }
+    }
+
+    suspend fun exportFullBackup(): String {
+        val audits = repository.getAllAuditsSync()
+        val root = JSONObject()
+        root.put("exportDate", System.currentTimeMillis())
+        root.put("version", "1.0")
+
+        val auditsArray = JSONArray()
+        for (audit in audits) {
+            val auditObj = JSONObject()
+            auditObj.put("title", audit.title)
+            auditObj.put("category", audit.category)
+            auditObj.put("inspectorName", audit.inspectorName)
+            auditObj.put("companyName", audit.companyName)
+            auditObj.put("createdAt", audit.createdAt)
+            auditObj.put("status", audit.status)
+            auditObj.put("complianceScore", audit.complianceScore)
+            auditObj.put("summaryNotes", audit.summaryNotes)
+            auditObj.put("locationAddress", audit.locationAddress)
+
+            val items = repository.getItemsForAuditSync(audit.id)
+            val itemsArray = JSONArray()
+            for (item in items) {
+                val itemObj = JSONObject()
+                itemObj.put("question", item.question)
+                itemObj.put("category", item.category)
+                itemObj.put("status", item.status)
+                itemObj.put("notes", item.notes)
+                itemObj.put("severity", item.severity)
+                itemObj.put("aiRecommendation", item.aiRecommendation)
+                itemObj.put("deadlineDays", item.deadlineDays)
+                itemObj.put("photoUri", item.photoUri)
+                itemsArray.put(itemObj)
+            }
+            auditObj.put("items", itemsArray)
+            auditsArray.put(auditObj)
+        }
+        root.put("audits", auditsArray)
+        return root.toString(2)
+    }
+
+    fun restoreFullBackup(jsonString: String, onComplete: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            try {
+                val root = JSONObject(jsonString)
+                val auditsArray = root.getJSONArray("audits")
+                for (i in 0 until auditsArray.length()) {
+                    val aObj = auditsArray.getJSONObject(i)
+                    val audit = AuditEntity(
+                        title = aObj.optString("title", "Importiertes Audit"),
+                        category = aObj.optString("category", "General Operations"),
+                        inspectorName = aObj.optString("inspectorName", "Auditor"),
+                        companyName = aObj.optString("companyName", "Unternehmen"),
+                        createdAt = aObj.optLong("createdAt", System.currentTimeMillis()),
+                        status = aObj.optString("status", "In Progress"),
+                        complianceScore = aObj.optInt("complianceScore", 100),
+                        summaryNotes = aObj.optString("summaryNotes", ""),
+                        locationAddress = aObj.optString("locationAddress", "")
+                    )
+                    val newAuditId = repository.insertAudit(audit)
+
+                    if (aObj.has("items")) {
+                        val itemsArray = aObj.getJSONArray("items")
+                        val itemsList = mutableListOf<ChecklistItemEntity>()
+                        for (j in 0 until itemsArray.length()) {
+                            val iObj = itemsArray.getJSONObject(j)
+                            itemsList.add(
+                                ChecklistItemEntity(
+                                    auditId = newAuditId,
+                                    question = iObj.optString("question", ""),
+                                    category = iObj.optString("category", "Allgemein"),
+                                    status = iObj.optString("status", "Pending"),
+                                    notes = iObj.optString("notes", ""),
+                                    severity = iObj.optString("severity", "Low"),
+                                    aiRecommendation = iObj.optString("aiRecommendation", ""),
+                                    deadlineDays = iObj.optInt("deadlineDays", 14),
+                                    photoUri = iObj.optString("photoUri", "")
+                                )
+                            )
+                        }
+                        repository.insertItems(itemsList)
+                        recalculateScore(newAuditId)
+                    }
+                }
+                onComplete(true)
+            } catch (e: Exception) {
+                onComplete(false)
+            }
         }
     }
 

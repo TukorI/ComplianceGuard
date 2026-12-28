@@ -13,6 +13,9 @@ interface AuditDao {
     @Query("SELECT * FROM audits ORDER BY createdAt DESC")
     fun getAllAudits(): Flow<List<AuditEntity>>
 
+    @Query("SELECT * FROM audits ORDER BY createdAt DESC")
+    suspend fun getAllAuditsSync(): List<AuditEntity>
+
     @Query("SELECT * FROM audits WHERE id = :auditId")
     suspend fun getAuditById(auditId: Long): AuditEntity?
 

@@ -2,9 +2,12 @@ package com.example.ui.screens
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -12,18 +15,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil.compose.rememberAsyncImagePainter
 import com.example.data.AuditEntity
 import com.example.data.ChecklistItemEntity
 
@@ -40,13 +47,20 @@ fun AuditDetailScreen(
 ) {
     val context = LocalContext.current
     var showAddDialog by remember { mutableStateOf(false) }
+    val isLocked = audit?.status == "Abgeschlossen"
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Column {
-                        Text(audit?.title ?: "Audit Details", fontWeight = FontWeight.Bold)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(audit?.title ?: "Audit Details", fontWeight = FontWeight.Bold)
+                            if (isLocked) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Icon(Icons.Default.Lock, contentDescription = "Gesperrt", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
                         Text(audit?.category.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
@@ -56,12 +70,11 @@ fun AuditDetailScreen(
                     }
                 },
                 actions = {
-                    // CSV / Excel Export
                     IconButton(onClick = {
                         val csvBuilder = StringBuilder()
-                        csvBuilder.append("Frage;Kategorie;Status;Schwere;Notiz\n")
+                        csvBuilder.append("Frage;Kategorie;Status;Schwere;Frist;Notiz\n")
                         items.forEach { it ->
-                            csvBuilder.append("\"${it.question}\";\"${it.category}\";\"${it.status}\";\"${it.severity}\";\"${it.notes}\"\n")
+                            csvBuilder.append("\"${it.question}\";\"${it.category}\";\"${it.status}\";\"${it.severity}\";\"${it.deadlineDays} Tage\";\"${it.notes}\"\n")
                         }
                         val sendIntent = Intent().apply {
                             action = Intent.ACTION_SEND
@@ -92,7 +105,8 @@ fun AuditDetailScreen(
                 ) {
                     OutlinedButton(
                         onClick = onOpenAiScan,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        enabled = !isLocked
                     ) {
                         Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
@@ -111,8 +125,10 @@ fun AuditDetailScreen(
             }
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = { showAddDialog = true }) {
-                Icon(Icons.Default.Add, contentDescription = "Punkt hinzufügen")
+            if (!isLocked) {
+                FloatingActionButton(onClick = { showAddDialog = true }) {
+                    Icon(Icons.Default.Add, contentDescription = "Punkt hinzufügen")
+                }
             }
         }
     ) { padding ->
@@ -122,6 +138,29 @@ fun AuditDetailScreen(
                 .padding(padding)
                 .padding(horizontal = 16.dp)
         ) {
+            if (isLocked) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            "Revisionssicher abgeschlossen: Dieses Audit ist final signiert und schreibgeschützt.",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                    }
+                }
+            }
+
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -143,7 +182,7 @@ fun AuditDetailScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Text("Prüfpunkte & Checkliste (${items.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(8.dp))
 
@@ -164,7 +203,11 @@ fun AuditDetailScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(items, key = { it.id }) { item ->
-                        ChecklistItemCard(item = item, onUpdateStatus = onUpdateStatus)
+                        ChecklistItemCard(
+                            item = item,
+                            isLocked = isLocked,
+                            onUpdateStatus = onUpdateStatus
+                        )
                     }
                 }
             }
@@ -185,6 +228,7 @@ fun AuditDetailScreen(
 @Composable
 fun ChecklistItemCard(
     item: ChecklistItemEntity,
+    isLocked: Boolean,
     onUpdateStatus: (ChecklistItemEntity, String, String) -> Unit
 ) {
     val context = LocalContext.current
@@ -199,6 +243,15 @@ fun ChecklistItemCard(
             if (!matches.isNullOrEmpty()) {
                 notesText = if (notesText.isBlank()) matches[0] else "$notesText ${matches[0]}"
             }
+        }
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val updated = item.copy(photoUri = uri.toString())
+            onUpdateStatus(updated, updated.status, updated.notes)
         }
     }
 
@@ -265,33 +318,66 @@ fun ChecklistItemCard(
                 )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            if (item.status == "Failed") {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Behebungsfrist: ${item.deadlineDays} Tage",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFC62828)
+                )
+            }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(
-                        selected = item.status == "Passed",
-                        onClick = { onUpdateStatus(item, "Passed", item.notes) },
-                        label = { Text("OK") }
-                    )
-                    FilterChip(
-                        selected = item.status == "Failed",
-                        onClick = { onUpdateStatus(item, "Failed", item.notes) },
-                        label = { Text("Mangel") }
-                    )
-                    FilterChip(
-                        selected = item.status == "N/A",
-                        onClick = { onUpdateStatus(item, "N/A", item.notes) },
-                        label = { Text("N/A") }
-                    )
-                }
+            if (item.photoUri.isNotBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Image(
+                    painter = rememberAsyncImagePainter(model = Uri.parse(item.photoUri)),
+                    contentDescription = "Beweisfoto",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(140.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                )
+            }
 
-                TextButton(onClick = { showEditNotes = true }) {
-                    Text("Notiz")
+            if (!isLocked) {
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = item.status == "Passed",
+                            onClick = { onUpdateStatus(item, "Passed", item.notes) },
+                            label = { Text("OK") }
+                        )
+                        FilterChip(
+                            selected = item.status == "Failed",
+                            onClick = { onUpdateStatus(item, "Failed", item.notes) },
+                            label = { Text("Mangel") }
+                        )
+                        FilterChip(
+                            selected = item.status == "N/A",
+                            onClick = { onUpdateStatus(item, "N/A", item.notes) },
+                            label = { Text("N/A") }
+                        )
+                    }
+
+                    Row {
+                        IconButton(onClick = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }) {
+                            Icon(Icons.Default.AddAPhoto, contentDescription = "Foto anhängen", tint = MaterialTheme.colorScheme.primary)
+                        }
+                        TextButton(onClick = { showEditNotes = true }) {
+                            Text("Notiz")
+                        }
+                    }
                 }
             }
         }
@@ -320,14 +406,14 @@ fun ChecklistItemCard(
                             try {
                                 speechLauncher.launch(intent)
                             } catch (e: Exception) {
-                                // fallback if not supported
+                                // fallback
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Default.Mic, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Sprachnotiz einsprechen (Speech-to-Text)")
+                        Text("Sprachnotiz einsprechen")
                     }
                 }
             },

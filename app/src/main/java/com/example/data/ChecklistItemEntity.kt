@@ -12,5 +12,7 @@ data class ChecklistItemEntity(
     val status: String = "Pending", // "Passed", "Failed", "N/A", "Pending"
     val notes: String = "",
     val severity: String = "Low", // "Low", "Medium", "Critical"
-    val aiRecommendation: String = ""
+    val aiRecommendation: String = "",
+    val deadlineDays: Int = 14, // Mängel-Behebungsfrist in Tagen
+    val photoUri: String = "" // Beweisfoto pro Checklistenpunkt
 )
