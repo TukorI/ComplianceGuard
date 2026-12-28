@@ -19,4 +19,6 @@ data class AuditEntity(
     val managerSignature: String = "",
     val signedAt: Long = 0L,
     val reportHash: String = ""
-)
+) {
+    fun isLocked(): Boolean = status == "Abgeschlossen"
+}

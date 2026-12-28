@@ -3,6 +3,7 @@
 ![Android](https://img.shields.io/badge/Platform-Android-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4-7F52FF?logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
+![License](https://img.shields.io/badge/License-MIT-green)
 
 ComplianceGuard ist eine Android-App zur Durchführung, Dokumentation und Verwaltung von Audits. Die App bietet kategoriebasierte Prüflisten, KI-gestützte Sichtprüfungen, Berichte, Signaturen und einen revisionssicheren Abschluss.
 
@@ -47,6 +48,8 @@ ComplianceGuard ist eine Android-App zur Durchführung, Dokumentation und Verwal
 4. Optional eine gültige `app/google-services.json` hinterlegen.
 5. Die App über Android Studio starten oder die Debug-Version mit Gradle bauen.
 
+Weitere Details stehen in [CONTRIBUTING.md](CONTRIBUTING.md), einschließlich Firebase-, App-Check- und Keystore-Hinweisen.
+
 ## Tests
 
 Die lokalen Unit- und Robolectric-Tests können mit dem Gradle-Wrapper ausgeführt werden:
@@ -63,3 +66,9 @@ $env:ANDROID_SDK_ROOT=$env:ANDROID_HOME
 Wenn das Projekt hilfreich ist, unterstützt du die Weiterentwicklung gerne über:
 
 [![Buy Me a Coffee](https://img.buymeacoffee.com/button-api/?text=Buy%20Me%20a%20Coffee&emoji=&slug=tukori&button_colour=FFDD00&font_colour=000000&font_family=Cookie&outline_colour=000000&coffee_colour=ffffff)](https://buymeacoffee.com/tukori)
+
+## Screenshots und Demo
+
+- Screenshots können in `docs/screenshots/` abgelegt werden.
+- Eine kurze Demo als GIF oder MP4 kann hier verlinkt werden.
+- Empfohlenes Format: Dashboard, Prüfliste, KI-Analyse, Bericht und Signatur.

@@ -1,0 +1,30 @@
+name: Bug Report
+description: Melde einen reproduzierbaren Fehler
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    attributes:
+      label: Beschreibung
+      description: Was ist passiert und was hättest du erwartet?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Reproduktion
+      description: Schritte zur Reproduktion
+      placeholder: "1. App öffnen\n2. ... "
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: App-Version
+      placeholder: "v1.0.0"
+  - type: input
+    attributes:
+      label: Android-Version
+      placeholder: "Android 15"
+  - type: textarea
+    attributes:
+      label: Daten oder Screenshots
+      description: Keine persönlichen oder vertraulichen Audits anhängen.

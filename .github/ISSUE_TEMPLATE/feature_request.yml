@@ -1,0 +1,21 @@
+name: Feature Request
+description: Schlage eine neue Funktion vor
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    attributes:
+      label: Problem oder Nutzen
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Vorgeschlagene Lösung
+  - type: textarea
+    attributes:
+      label: Alternativen
+  - type: checkboxes
+    attributes:
+      label: Datenschutzprüfung
+      options:
+        - label: Ich habe geprüft, ob die Funktion personenbezogene Daten verarbeiten könnte.
