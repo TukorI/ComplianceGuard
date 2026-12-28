@@ -1,0 +1,6 @@
+{
+  "name": "ComplianceGuard AI",
+  "description": "Intelligente Betriebs- und Compliance-Prüfung mit KI-gestützter Multimodal-Inspektion",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
