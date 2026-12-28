@@ -13,6 +13,25 @@ class AuditRepository(private val auditDao: AuditDao) {
 
     suspend fun updateAudit(audit: AuditEntity) = auditDao.updateAudit(audit)
 
+    suspend fun updateComplianceScoreIfUnlocked(auditId: Long, complianceScore: Int): Int =
+        auditDao.updateComplianceScoreIfUnlocked(auditId, complianceScore)
+
+    suspend fun lockAudit(
+        auditId: Long,
+        status: String,
+        inspectorSignature: String,
+        managerSignature: String,
+        signedAt: Long,
+        reportHash: String
+    ): Boolean = auditDao.lockAudit(
+        auditId,
+        status,
+        inspectorSignature,
+        managerSignature,
+        signedAt,
+        reportHash
+    ) == 1
+
     suspend fun deleteAudit(audit: AuditEntity) = auditDao.deleteAudit(audit)
 
     fun getItemsForAudit(auditId: Long): Flow<List<ChecklistItemEntity>> = auditDao.getItemsForAudit(auditId)
@@ -24,6 +43,9 @@ class AuditRepository(private val auditDao: AuditDao) {
     suspend fun insertItems(items: List<ChecklistItemEntity>) = auditDao.insertItems(items)
 
     suspend fun updateItem(item: ChecklistItemEntity) = auditDao.updateItem(item)
+
+    suspend fun updateItemIfUnlocked(item: ChecklistItemEntity): Boolean =
+        auditDao.updateItemIfUnlocked(item.id, item.status, item.notes) == 1
 
     suspend fun deleteItem(item: ChecklistItemEntity) = auditDao.deleteItem(item)
 }

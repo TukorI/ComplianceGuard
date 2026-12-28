@@ -8,10 +8,16 @@ import androidx.activity.enableEdgeToEdge
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.Button
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -31,33 +37,50 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
         enableEdgeToEdge()
+        val authenticated = mutableStateOf(false)
+        val authenticationError = mutableStateOf("")
 
         val executor = ContextCompat.getMainExecutor(this)
         val biometricPrompt = BiometricPrompt(this, executor,
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     super.onAuthenticationSucceeded(result)
+                    authenticated.value = true
+                    authenticationError.value = ""
                     Toast.makeText(applicationContext, "Biometrische Authentifizierung erfolgreich", Toast.LENGTH_SHORT).show()
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     super.onAuthenticationError(errorCode, errString)
+                    authenticated.value = false
+                    authenticationError.value = errString.toString()
+                }
+
+                override fun onAuthenticationFailed() {
+                    super.onAuthenticationFailed()
+                    authenticated.value = false
+                    authenticationError.value = "Authentifizierung fehlgeschlagen"
                 }
             })
 
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
             .setTitle("ComplianceGuard AI - Sicherheitssperre")
             .setSubtitle("Authentifizieren Sie sich per Fingerabdruck oder Face Unlock")
-            .setDeviceCredentialAllowed(true)
+            .setAllowedAuthenticators(
+                androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
             .build()
 
         try {
             biometricPrompt.authenticate(promptInfo)
         } catch (e: Exception) {
-            // Handled gracefully on emulators without biometric hardware
+            authenticationError.value = "Keine sichere Authentifizierung verfügbar"
         }
 
         setContent {
+            val isAuthenticated by authenticated
+            val errorMessage by authenticationError
             val viewModel: AuditViewModel = viewModel()
             val isDarkTheme by viewModel.isDarkTheme.collectAsState()
 
@@ -66,6 +89,32 @@ class MainActivity : FragmentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
+                    if (!isAuthenticated) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            androidx.compose.foundation.layout.Column(
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = errorMessage.ifBlank { "Authentifizierung erforderlich" },
+                                    modifier = Modifier.padding(16.dp)
+                                )
+                                Button(onClick = {
+                                    try {
+                                        biometricPrompt.authenticate(promptInfo)
+                                    } catch (e: Exception) {
+                                        authenticationError.value = "Keine sichere Authentifizierung verfügbar"
+                                    }
+                                }) {
+                                    Text("Erneut authentifizieren")
+                                }
+                            }
+                        }
+                        return@Surface
+                    }
+
                     val navController = rememberNavController()
 
                     val audits by viewModel.allAudits.collectAsState(initial = emptyList())
@@ -165,9 +214,18 @@ class MainActivity : FragmentActivity() {
                                 aiState = aiState,
                                 onBack = { navController.popBackStack() },
                                 onGenerateReport = { viewModel.generateReport(auditId) },
-                                onLockAudit = {
-                                    viewModel.lockAudit(auditId)
-                                    Toast.makeText(applicationContext, "Audit revisionssicher abgeschlossen!", Toast.LENGTH_SHORT).show()
+                                onLockAudit = { inspectorSignature, managerSignature ->
+                                    viewModel.lockAudit(
+                                        auditId,
+                                        inspectorSignature,
+                                        managerSignature
+                                    ) { success ->
+                                        Toast.makeText(
+                                            applicationContext,
+                                            if (success) "Audit revisionssicher abgeschlossen!" else "Audit konnte nicht abgeschlossen werden",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
                                 }
                             )
                         }

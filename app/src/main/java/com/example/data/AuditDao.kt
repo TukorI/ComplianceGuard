@@ -25,6 +25,19 @@ interface AuditDao {
     @Update
     suspend fun updateAudit(audit: AuditEntity)
 
+    @Query("UPDATE audits SET complianceScore = :complianceScore WHERE id = :auditId AND status != 'Abgeschlossen'")
+    suspend fun updateComplianceScoreIfUnlocked(auditId: Long, complianceScore: Int): Int
+
+    @Query("UPDATE audits SET status = :status, inspectorSignature = :inspectorSignature, managerSignature = :managerSignature, signedAt = :signedAt, reportHash = :reportHash WHERE id = :auditId AND status != 'Abgeschlossen'")
+    suspend fun lockAudit(
+        auditId: Long,
+        status: String,
+        inspectorSignature: String,
+        managerSignature: String,
+        signedAt: Long,
+        reportHash: String
+    ): Int
+
     @Delete
     suspend fun deleteAudit(audit: AuditEntity)
 
@@ -42,6 +55,9 @@ interface AuditDao {
 
     @Update
     suspend fun updateItem(item: ChecklistItemEntity)
+
+    @Query("UPDATE checklist_items SET status = :status, notes = :notes WHERE id = :itemId AND auditId IN (SELECT id FROM audits WHERE status != 'Abgeschlossen')")
+    suspend fun updateItemIfUnlocked(itemId: Long, status: String, notes: String): Int
 
     @Delete
     suspend fun deleteItem(item: ChecklistItemEntity)

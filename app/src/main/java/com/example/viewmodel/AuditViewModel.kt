@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 
 sealed interface AiState {
     data object Idle : AiState
@@ -81,12 +83,61 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun lockAudit(auditId: Long) {
+    fun lockAudit(
+        auditId: Long,
+        inspectorSignature: String,
+        managerSignature: String,
+        onComplete: (Boolean) -> Unit
+    ) {
         viewModelScope.launch {
             val audit = repository.getAuditById(auditId)
-            if (audit != null) {
-                repository.updateAudit(audit.copy(status = "Abgeschlossen"))
+            if (audit == null || audit.status == "Abgeschlossen") {
+                onComplete(false)
+                return@launch
             }
+            if (inspectorSignature.isBlank() || managerSignature.isBlank()) {
+                onComplete(false)
+                return@launch
+            }
+
+            val items = repository.getItemsForAuditSync(auditId)
+            val canonicalContent = buildString {
+                append(audit.id).append('|')
+                append(audit.title).append('|')
+                append(audit.category).append('|')
+                append(audit.inspectorName).append('|')
+                append(audit.companyName).append('|')
+                append(audit.createdAt).append('|')
+                append(audit.complianceScore).append('|')
+                append(audit.summaryNotes).append('|')
+                append(audit.locationAddress).append('|')
+                append(_executiveReport.value).append('|')
+                append(inspectorSignature).append('|')
+                append(managerSignature).append('|')
+                items.forEach { item ->
+                    append(item.id).append(':')
+                        .append(item.question).append(':')
+                        .append(item.category).append(':')
+                        .append(item.status).append(':')
+                        .append(item.notes).append(':')
+                        .append(item.severity).append(':')
+                        .append(item.deadlineDays).append(':')
+                        .append(item.photoUri).append(';')
+                }
+            }
+            val reportHash = MessageDigest.getInstance("SHA-256")
+                .digest(canonicalContent.toByteArray(StandardCharsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+            val signedAt = System.currentTimeMillis()
+            val locked = repository.lockAudit(
+                auditId,
+                "Abgeschlossen",
+                inspectorSignature,
+                managerSignature,
+                signedAt,
+                reportHash
+            )
+            onComplete(locked)
         }
     }
 
@@ -158,6 +209,10 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
             auditObj.put("complianceScore", audit.complianceScore)
             auditObj.put("summaryNotes", audit.summaryNotes)
             auditObj.put("locationAddress", audit.locationAddress)
+            auditObj.put("inspectorSignature", audit.inspectorSignature)
+            auditObj.put("managerSignature", audit.managerSignature)
+            auditObj.put("signedAt", audit.signedAt)
+            auditObj.put("reportHash", audit.reportHash)
 
             val items = repository.getItemsForAuditSync(audit.id)
             val itemsArray = JSONArray()
@@ -196,7 +251,11 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
                         status = aObj.optString("status", "In Progress"),
                         complianceScore = aObj.optInt("complianceScore", 100),
                         summaryNotes = aObj.optString("summaryNotes", ""),
-                        locationAddress = aObj.optString("locationAddress", "")
+                        locationAddress = aObj.optString("locationAddress", ""),
+                        inspectorSignature = aObj.optString("inspectorSignature", ""),
+                        managerSignature = aObj.optString("managerSignature", ""),
+                        signedAt = aObj.optLong("signedAt", 0L),
+                        reportHash = aObj.optString("reportHash", "")
                     )
                     val newAuditId = repository.insertAudit(audit)
 
@@ -263,13 +322,16 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateItemStatus(item: ChecklistItemEntity, newStatus: String, newNotes: String) {
         viewModelScope.launch {
-            repository.updateItem(item.copy(status = newStatus, notes = newNotes))
+            val audit = repository.getAuditById(item.auditId)
+            if (audit?.status == "Abgeschlossen") return@launch
+            repository.updateItemIfUnlocked(item.copy(status = newStatus, notes = newNotes))
             recalculateScore(item.auditId)
         }
     }
 
     fun addItem(auditId: Long, question: String, category: String, severity: String) {
         viewModelScope.launch {
+            if (repository.getAuditById(auditId)?.status == "Abgeschlossen") return@launch
             repository.insertItem(
                 ChecklistItemEntity(
                     auditId = auditId,
@@ -286,6 +348,7 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteItem(item: ChecklistItemEntity) {
         viewModelScope.launch {
             val auditId = item.auditId
+            if (repository.getAuditById(auditId)?.status == "Abgeschlossen") return@launch
             repository.deleteItem(item)
             recalculateScore(auditId)
         }
@@ -299,13 +362,17 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
         val passedCount = scoredItems.count { it.status == "Passed" }
         val score = (passedCount * 100) / scoredItems.size
         val audit = repository.getAuditById(auditId)
-        if (audit != null) {
-            repository.updateAudit(audit.copy(complianceScore = score))
+        if (audit != null && audit.status != "Abgeschlossen") {
+            repository.updateComplianceScoreIfUnlocked(auditId, score)
         }
     }
 
     fun runAiVisionInspection(bitmap: Bitmap, prompt: String, auditId: Long) {
         viewModelScope.launch {
+            if (repository.getAuditById(auditId)?.status == "Abgeschlossen") {
+                _aiState.value = AiState.Error("Abgeschlossene Audits können nicht verändert werden.")
+                return@launch
+            }
             _aiState.value = AiState.Loading
             try {
                 val analysis = aiService.inspectImage(bitmap, prompt)

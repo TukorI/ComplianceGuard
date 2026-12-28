@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.AuditEntity
+import com.example.ui.components.SignatureData
 import com.example.ui.components.SignaturePad
 import com.example.viewmodel.AiState
 
@@ -31,11 +32,13 @@ fun ReportScreen(
     aiState: AiState,
     onBack: () -> Unit,
     onGenerateReport: () -> Unit,
-    onLockAudit: () -> Unit
+    onLockAudit: (inspectorSignature: String, managerSignature: String) -> Unit
 ) {
     val context = LocalContext.current
     var inspectorSigned by remember { mutableStateOf(false) }
     var managerSigned by remember { mutableStateOf(false) }
+    var inspectorSignature by remember { mutableStateOf("") }
+    var managerSignature by remember { mutableStateOf("") }
     var showJsonDialog by remember { mutableStateOf(false) }
     val isLocked = audit?.status == "Abgeschlossen"
 
@@ -177,16 +180,28 @@ fun ReportScreen(
                         
                         SignaturePad(
                             title = "Unterschrift Prüfer (${audit?.inspectorName.orEmpty()})",
-                            onSignatureCaptured = { inspectorSigned = true },
-                            onClear = { inspectorSigned = false }
+                            onSignatureCaptured = { signature ->
+                                inspectorSignature = signature.encode()
+                                inspectorSigned = inspectorSignature.isNotEmpty()
+                            },
+                            onClear = {
+                                inspectorSignature = ""
+                                inspectorSigned = false
+                            }
                         )
 
                         Divider()
 
                         SignaturePad(
                             title = "Unterschrift Objekt- / Geschäftsführung",
-                            onSignatureCaptured = { managerSigned = true },
-                            onClear = { managerSigned = false }
+                            onSignatureCaptured = { signature ->
+                                managerSignature = signature.encode()
+                                managerSigned = managerSignature.isNotEmpty()
+                            },
+                            onClear = {
+                                managerSignature = ""
+                                managerSigned = false
+                            }
                         )
 
                         if (inspectorSigned && managerSigned) {
@@ -207,7 +222,12 @@ fun ReportScreen(
 
                         if (!isLocked) {
                             Button(
-                                onClick = onLockAudit,
+                                onClick = {
+                                    if (inspectorSigned && managerSigned) {
+                                        onLockAudit(inspectorSignature, managerSignature)
+                                    }
+                                },
+                                enabled = inspectorSigned && managerSigned,
                                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary),
                                 modifier = Modifier.fillMaxWidth().height(48.dp)
                             ) {

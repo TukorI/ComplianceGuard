@@ -34,6 +34,15 @@ import coil.compose.rememberAsyncImagePainter
 import com.example.data.AuditEntity
 import com.example.data.ChecklistItemEntity
 
+fun escapeCsv(value: String): String {
+    val safeValue = if (value.trimStart().firstOrNull() in listOf('=', '+', '-', '@')) {
+        "'$value"
+    } else {
+        value
+    }
+    return "\"${safeValue.replace("\"", "\"\"")}\""
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AuditDetailScreen(
@@ -74,7 +83,10 @@ fun AuditDetailScreen(
                         val csvBuilder = StringBuilder()
                         csvBuilder.append("Frage;Kategorie;Status;Schwere;Frist;Notiz\n")
                         items.forEach { it ->
-                            csvBuilder.append("\"${it.question}\";\"${it.category}\";\"${it.status}\";\"${it.severity}\";\"${it.deadlineDays} Tage\";\"${it.notes}\"\n")
+                            csvBuilder.append(
+                                "${escapeCsv(it.question)};${escapeCsv(it.category)};${escapeCsv(it.status)};" +
+                                    "${escapeCsv(it.severity)};${escapeCsv("${it.deadlineDays} Tage")};${escapeCsv(it.notes)}\n"
+                            )
                         }
                         val sendIntent = Intent().apply {
                             action = Intent.ACTION_SEND
