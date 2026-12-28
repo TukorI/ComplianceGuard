@@ -1,0 +1,18 @@
+ComplianceGuard is a 100% offline open-source Android app for running and documenting audits, site inspections, and compliance checks locally on your device.
+
+Features:
+• Built-in checklists for Gastronomy (HACCP), Construction Safety, GDPR/IT Security, Property Inspection, and General Operations
+• Quick-pick autocomplete for company, inspector, and site when creating new audits
+• Save reusable custom checklist templates and share them via JSON export/import
+• Checklist items with status, severity, due dates, notes, voice dictation, camera capture, and photo picker
+• Offline Photo Markup to draw red defect annotations directly onto evidence photos
+• Central open defects & deadlines overview with optional local deadline reminders
+• Dashboard analytics with a score trend chart and per-company/site filter
+• One-tap follow-up audits generated from open defects
+• Local structured executive summary builder with inline editing
+• Digital signatures (inspector & site manager) with timestamp and SHA-256 integrity hash
+• Multi-page PDF export with KPI summary strip, priority defects box, embedded evidence photos, company logo, and "Page X of Y"
+• Full ZIP backup & restore including evidence photos, branding, and optional AES-256-GCM password encryption
+• Bilingual UI (German & English), Dark Mode, and optional biometric app lock (off by default)
+
+All audit data stays strictly on your device. No internet permission, no ads, no tracking, no account required.

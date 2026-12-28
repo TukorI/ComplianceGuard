@@ -16,6 +16,9 @@ class AuditRepository(private val auditDao: AuditDao) {
     suspend fun updateComplianceScoreIfUnlocked(auditId: Long, complianceScore: Int): Int =
         auditDao.updateComplianceScoreIfUnlocked(auditId, complianceScore)
 
+    suspend fun updateExecutiveReportIfUnlocked(auditId: Long, executiveReport: String): Boolean =
+        auditDao.updateExecutiveReportIfUnlocked(auditId, executiveReport) == 1
+
     suspend fun lockAudit(
         auditId: Long,
         status: String,
@@ -34,6 +37,13 @@ class AuditRepository(private val auditDao: AuditDao) {
 
     suspend fun deleteAudit(audit: AuditEntity) = auditDao.deleteAudit(audit)
 
+    suspend fun deleteAuditWithItems(audit: AuditEntity) {
+        auditDao.deleteItemsForAudit(audit.id)
+        auditDao.deleteAudit(audit)
+    }
+
+    val allFailedItems: Flow<List<ChecklistItemEntity>> = auditDao.getAllFailedItems()
+
     fun getItemsForAudit(auditId: Long): Flow<List<ChecklistItemEntity>> = auditDao.getItemsForAudit(auditId)
 
     suspend fun getItemsForAuditSync(auditId: Long): List<ChecklistItemEntity> = auditDao.getItemsForAuditSync(auditId)
@@ -45,7 +55,7 @@ class AuditRepository(private val auditDao: AuditDao) {
     suspend fun updateItem(item: ChecklistItemEntity) = auditDao.updateItem(item)
 
     suspend fun updateItemIfUnlocked(item: ChecklistItemEntity): Boolean =
-        auditDao.updateItemIfUnlocked(item.id, item.status, item.notes) == 1
+        auditDao.updateItemIfUnlocked(item.id, item.status, item.notes, item.photoUri) == 1
 
     suspend fun deleteItem(item: ChecklistItemEntity) = auditDao.deleteItem(item)
 }

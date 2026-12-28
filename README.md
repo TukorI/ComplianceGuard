@@ -5,20 +5,25 @@
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
-ComplianceGuard ist eine Android-App zur Durchführung, Dokumentation und Verwaltung von Audits. Die App bietet kategoriebasierte Prüflisten, KI-gestützte Sichtprüfungen, Berichte, Signaturen und einen revisionssicheren Abschluss.
+ComplianceGuard ist eine rein lokale Open-Source-Android-App (ohne Firebase, ohne Tracking und ohne `INTERNET`-Berechtigung) zur Durchführung, Dokumentation und Verwaltung von Audits. Die App bietet kategoriebasierte Prüflisten, eigene import-/exportierbare Vorlagen, Foto-Markierungen, lokale Berichte, Trend-Auswertungen, digitale Signaturen, AES-256-verschlüsselte ZIP-Backups und einen schreibgeschützten Abschluss mit SHA-256-Prüfsumme.
 
 ## Funktionen
 
-- Erstellung und Verwaltung von Audits
-- Prüfkategorien für Gastronomie, Baustelle, Datenschutz, IT-Sicherheit und allgemeine Prozesse
-- Status, Schweregrad, Fristen, Notizen und Fotos für Prüfpunkte
-- Automatische Berechnung des Compliance-Scores
-- KI-gestützte Sichtprüfung und Berichtserstellung
-- Digitale Signaturen mit gespeichertem Zeitstempel und Bericht-Hash
-- CSV-, HTML- und JSON-Export
-- Vollständiger JSON-Backup- und Import-Workflow
-- Biometrische Gerätesperre
-- Lokale Persistenz mit Room
+- Erstellung und Verwaltung von Audits inkl. Autovervollständigung für Firma, Prüfer und Standort, Status-Filtern, Löschen und Folgeprüfungen
+- Prüfkategorien für Gastronomie (HACCP), Baustellensicherheit, DSGVO/IT-Sicherheit, Immobilienprüfung und allgemeinen Betrieb
+- Eigene wiederverwendbare Checklisten-Vorlagen aus bestehenden Audits speichern sowie als JSON exportieren und importieren
+- Status, Schweregrad, Fristen, Notizen, direktes Sprachdiktat, Galerie-Auswahl und Kameraaufnahme für Prüfpunkte
+- Foto-Markierung & Mangel-Erfassung (rote Markierungen direkt auf Beweisfotos)
+- Zentrale Übersicht offener Mängel & Fristen plus optionale lokale Frist-Erinnerungen
+- Dashboard-Auswertung mit Score-Verlaufsdiagramm und Filterung pro Betrieb/Standort
+- Automatische Berechnung des Compliance-Scores & lokale strukturierte Berichterstellung (inkl. Bearbeitungsmodus)
+- Digitale Signaturen mit gespeichertem Zeitstempel und SHA-256-Prüfsumme
+- Mehrseitiger PDF-Export inkl. Kennzahlen-Leiste, Mängel-Box, eingebetteter Beweisfotos, „Seite X von Y“, nativer Android-Druck sowie CSV- und JSON-Export
+- Firmen-Branding (Name, Fußzeile, Logo) für White-Label-PDF-Berichte
+- Vollständiges ZIP-Backup & Wiederherstellung inkl. Beweisfotos, Branding und optionaler AES-256-GCM-Passwortverschlüsselung (plus optionalem JSON-Export)
+- Zweisprachige Oberfläche (Deutsch und Englisch über Android-Sprachressourcen)
+- Optionale biometrische Gerätesperre (standardmäßig deaktiviert) & Dark Mode
+- 100 % lokale Persistenz mit Room (keine Cloud, kein Konto, keine Internetberechtigung)
 
 ## Technischer Stack
 
@@ -28,27 +33,23 @@ ComplianceGuard ist eine Android-App zur Durchführung, Dokumentation und Verwal
 - Room Database
 - Coroutines und Flow
 - ViewModel
-- Firebase App Check
-- Firebase AI
-- Retrofit und Moshi
-- Biometric API
+- Coil (lokale Bildanzeige)
+- AndroidX Biometric API
 
 ## Voraussetzungen
 
 - Android Studio
 - JDK 17 oder höher
 - Android SDK mit API 37
-- Optional: `google-services.json` für Firebase-Funktionen
 
 ## Einrichtung
 
 1. Das Repository klonen.
 2. Das Projekt in Android Studio öffnen.
 3. Die Android-SDK-Version 37 installieren.
-4. Optional eine gültige `app/google-services.json` hinterlegen.
-5. Die App über Android Studio starten oder die Debug-Version mit Gradle bauen.
+4. Die App über Android Studio starten oder die Debug-Version mit Gradle bauen (keine API-Keys oder Firebase-Dateien erforderlich).
 
-Weitere Details stehen in [CONTRIBUTING.md](CONTRIBUTING.md), einschließlich Firebase-, App-Check- und Keystore-Hinweisen.
+Weitere Details stehen in [CONTRIBUTING.md](CONTRIBUTING.md), [docs/SETUP.md](docs/SETUP.md) sowie in der [F-Droid-Checkliste](docs/FDROID.md).
 
 ## Tests
 
@@ -61,6 +62,15 @@ $env:ANDROID_SDK_ROOT=$env:ANDROID_HOME
 & "C:\Program Files\Android\Android Studio\jbr\bin\java.exe" "-jar" ".\gradle\wrapper\gradle-wrapper.jar" "testDebugUnitTest"
 ```
 
+## Dokumentation & Veröffentlichung
+
+- [Lokales Setup & Release-Signierung](docs/SETUP.md)
+- [F-Droid-Vorbereitung (FOSS-Build)](docs/FDROID.md)
+- [Datenschutzhinweise](docs/PRIVACY.md)
+- [Google Play Store Listing & Data-Safety-Checkliste](docs/PLAY_STORE_LISTING.md)
+- [Monetarisierungs- & B2B-Fahrplan](docs/MONETIZATION.md)
+- [Nutzungsbedingungen, Haftungsausschluss & Impressum-Vorlage](docs/TERMS_AND_DISCLAIMER.md)
+
 ## Support
 
 Wenn das Projekt hilfreich ist, unterstützt du die Weiterentwicklung gerne über:
@@ -69,6 +79,6 @@ Wenn das Projekt hilfreich ist, unterstützt du die Weiterentwicklung gerne übe
 
 ## Screenshots und Demo
 
-- Screenshots können in `docs/screenshots/` abgelegt werden.
+- Screenshots können in `docs/screenshots/` sowie für F-Droid unter `fastlane/metadata/android/de-DE/images/phoneScreenshots/` abgelegt werden.
 - Eine kurze Demo als GIF oder MP4 kann hier verlinkt werden.
-- Empfohlenes Format: Dashboard, Prüfliste, KI-Analyse, Bericht und Signatur.
+- Empfohlenes Format: Dashboard, Prüfliste, Foto-Markup, Bericht und Signatur.

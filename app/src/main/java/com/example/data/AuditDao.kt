@@ -28,6 +28,9 @@ interface AuditDao {
     @Query("UPDATE audits SET complianceScore = :complianceScore WHERE id = :auditId AND status != 'Abgeschlossen'")
     suspend fun updateComplianceScoreIfUnlocked(auditId: Long, complianceScore: Int): Int
 
+    @Query("UPDATE audits SET executiveReport = :executiveReport WHERE id = :auditId AND status != 'Abgeschlossen'")
+    suspend fun updateExecutiveReportIfUnlocked(auditId: Long, executiveReport: String): Int
+
     @Query("UPDATE audits SET status = :status, inspectorSignature = :inspectorSignature, managerSignature = :managerSignature, signedAt = :signedAt, reportHash = :reportHash WHERE id = :auditId AND status != 'Abgeschlossen'")
     suspend fun lockAudit(
         auditId: Long,
@@ -44,6 +47,12 @@ interface AuditDao {
     @Query("SELECT * FROM checklist_items WHERE auditId = :auditId")
     fun getItemsForAudit(auditId: Long): Flow<List<ChecklistItemEntity>>
 
+    @Query("SELECT * FROM checklist_items WHERE status = 'Failed'")
+    fun getAllFailedItems(): Flow<List<ChecklistItemEntity>>
+
+    @Query("DELETE FROM checklist_items WHERE auditId = :auditId")
+    suspend fun deleteItemsForAudit(auditId: Long)
+
     @Query("SELECT * FROM checklist_items WHERE auditId = :auditId")
     suspend fun getItemsForAuditSync(auditId: Long): List<ChecklistItemEntity>
 
@@ -56,8 +65,8 @@ interface AuditDao {
     @Update
     suspend fun updateItem(item: ChecklistItemEntity)
 
-    @Query("UPDATE checklist_items SET status = :status, notes = :notes WHERE id = :itemId AND auditId IN (SELECT id FROM audits WHERE status != 'Abgeschlossen')")
-    suspend fun updateItemIfUnlocked(itemId: Long, status: String, notes: String): Int
+    @Query("UPDATE checklist_items SET status = :status, notes = :notes, photoUri = :photoUri WHERE id = :itemId AND auditId IN (SELECT id FROM audits WHERE status != 'Abgeschlossen')")
+    suspend fun updateItemIfUnlocked(itemId: Long, status: String, notes: String, photoUri: String): Int
 
     @Delete
     suspend fun deleteItem(item: ChecklistItemEntity)

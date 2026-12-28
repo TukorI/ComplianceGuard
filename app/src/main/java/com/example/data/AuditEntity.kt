@@ -11,10 +11,11 @@ data class AuditEntity(
     val inspectorName: String,
     val companyName: String,
     val createdAt: Long = System.currentTimeMillis(),
-    val status: String = "In Progress", // "In Progress", "Completed", "Archived"
+    val status: String = "In Progress", // "In Progress", "Abgeschlossen", "Archived"
     val complianceScore: Int = 100, // percentage 0-100
     val summaryNotes: String = "",
-    val locationAddress: String = "GPS-Standort: 52.5200° N, 13.4050° E (Verifiziert)",
+    val locationAddress: String = "",
+    val executiveReport: String = "",
     val inspectorSignature: String = "",
     val managerSignature: String = "",
     val signedAt: Long = 0L,

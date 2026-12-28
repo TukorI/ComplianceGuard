@@ -50,7 +50,8 @@ class AppDatabaseInstrumentedTest {
         val updated = database.auditDao().updateItemIfUnlocked(
             itemId,
             "Passed",
-            "Should not be stored"
+            "Should not be stored",
+            ""
         )
 
         assertEquals(0, updated)

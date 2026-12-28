@@ -1,0 +1,7 @@
+• 100 % offline & FOSS ohne Firebase oder Internetberechtigung
+• Autovervollständigung für Betrieb, Prüfer & Standort sowie JSON-Import/Export für Vorlagen
+• Score-Verlaufsdiagramm pro Betrieb/Standort im Analyse-Dialog
+• Optionale AES-256-GCM-Passwortverschlüsselung für vollständige ZIP-Backups
+• Foto-Markup, lokale Berichtserstellung, Sprachdiktat und optionale lokale Frist-Erinnerungen
+• Mehrseitiger PDF-Bericht mit Kennzahlen, Mängel-Box, Beweisfotos und „Seite X von Y“
+• Zweisprachige Oberfläche (Deutsch & Englisch)

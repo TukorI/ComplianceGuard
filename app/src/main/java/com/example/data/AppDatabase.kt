@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [AuditEntity::class, ChecklistItemEntity::class], version = 4, exportSchema = false)
+@Database(entities = [AuditEntity::class, ChecklistItemEntity::class], version = 5, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun auditDao(): AuditDao
 
@@ -15,12 +15,18 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
-        private val MIGRATION_3_4 = object : Migration(3, 4) {
+        val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE audits ADD COLUMN inspectorSignature TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE audits ADD COLUMN managerSignature TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE audits ADD COLUMN signedAt INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE audits ADD COLUMN reportHash TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE audits ADD COLUMN executiveReport TEXT NOT NULL DEFAULT ''")
             }
         }
 
@@ -30,7 +36,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "complianceguard_database"
-                ).addMigrations(MIGRATION_3_4).build()
+                ).addMigrations(MIGRATION_3_4, MIGRATION_4_5).build()
                 INSTANCE = instance
                 instance
             }

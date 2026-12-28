@@ -1,0 +1,18 @@
+ComplianceGuard ist eine 100 % offline arbeitende Open-Source-Android-App zur strukturierten Durchführung und Dokumentation von Audits, Betriebsbegehungen und Inspektionen – direkt und lokal auf deinem Gerät.
+
+Funktionen:
+• Kategorien für Gastronomie (HACCP), Baustellensicherheit, DSGVO/IT-Sicherheit, Immobilienprüfung und allgemeinen Betrieb
+• Autovervollständigung für Firma, Prüfer und Standort beim Anlegen neuer Audits
+• Eigene wiederverwendbare Checklisten-Vorlagen speichern sowie als JSON exportieren und importieren
+• Prüfpunkte mit Status, Schweregrad, Fristen, Textnotizen und Sprachdiktat
+• Direkte Kameraaufnahme, Galerie-Auswahl und Foto-Markup (rote Mängel-Markierungen direkt im Bild)
+• Zentrale Übersicht offener Mängel & Fristen plus optionale lokale Frist-Erinnerungen
+• Dashboard-Analyse mit Score-Verlaufsdiagramm und Filterung nach Betrieb/Standort
+• Folgeprüfungen mit einem Klick aus offenen Mängeln erstellen
+• Lokale strukturierte Berichtszusammenfassung inkl. Bearbeitungsmodus
+• Digitale Signaturen (Prüfer & Objektleitung) mit Zeitstempel und SHA-256-Prüfsumme
+• Mehrseitiger PDF-Export mit Kennzahlen-Übersicht, Mängel-Box, eingebetteten Beweisfotos, Firmen-Logo und „Seite X von Y“
+• Vollständiges ZIP-Backup & Wiederherstellung inkl. Fotos, Branding und optionaler AES-256-Verschlüsselung
+• Deutsch und Englisch, Dark Mode und optionale biometrische App-Sperre (standardmäßig deaktiviert)
+
+Alle Prüfdaten bleiben ausschließlich lokal auf dem Gerät. Keine Internetberechtigung, keine Werbung, kein Tracking, kein Kontozwang.

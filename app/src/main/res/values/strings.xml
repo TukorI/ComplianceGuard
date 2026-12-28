@@ -1,3 +1,46 @@
 <resources>
-    <string name="app_name">ComplianceGuard AI</string>
+    <string name="app_name">ComplianceGuard</string>
+    <string name="app_subtitle">Audit &amp; Inspektion</string>
+    <string name="action_back">Zurück</string>
+    <string name="action_close">Schließen</string>
+    <string name="action_cancel">Abbrechen</string>
+    <string name="action_save">Speichern</string>
+    <string name="action_delete">Löschen</string>
+    <string name="action_new_audit">Neues Audit</string>
+    <string name="action_statistics">Statistik</string>
+    <string name="action_settings">Einstellungen &amp; Branding</string>
+    <string name="action_backup">Backup &amp; Wiederherstellung</string>
+    <string name="action_toggle_theme">Theme umschalten</string>
+    <string name="action_import_templates">Importieren</string>
+    <string name="action_export_templates">Exportieren</string>
+    <string name="action_delete_template">Vorlage löschen</string>
+
+    <string name="dashboard_hero_title">Strukturierte Betriebsprüfung</string>
+    <string name="dashboard_hero_subtitle">Checklisten, Foto-Markierung, digitale Signaturen, PDF-Berichte und verschlüsseltes ZIP-Backup — 100 % lokal auf Ihrem Gerät.</string>
+    <string name="dashboard_search_placeholder">Audit, Firma oder Prüfer suchen…</string>
+    <string name="dashboard_empty_title">Noch keine Audits angelegt</string>
+    <string name="dashboard_empty_filtered">Keine passenden Audits gefunden</string>
+    <string name="dashboard_start_first">Erstes Audit starten</string>
+
+    <string name="new_audit_title">Neues Audit erstellen</string>
+    <string name="new_audit_subtitle">Wählen Sie eine Prüfkategorie oder eigene Vorlage. Bisherige Firmen, Prüfer und Standorte werden als Schnellauswahl vorgeschlagen.</string>
+    <string name="new_audit_name_label">Audit-Bezeichnung (z. B. Filiale Hauptbahnhof)</string>
+    <string name="new_audit_category_label">Prüfkategorie</string>
+    <string name="new_audit_template_label">Checklisten-Vorlage (optional)</string>
+    <string name="new_audit_default_template">Standard-Checkliste der Kategorie</string>
+    <string name="new_audit_company_label">Unternehmens- / Objektname</string>
+    <string name="new_audit_inspector_label">Name des Prüfers</string>
+    <string name="new_audit_location_label">Standort / Adresse (optional)</string>
+    <string name="new_audit_submit">Audit starten &amp; Checkliste anlegen</string>
+
+    <string name="analytics_title">Auswertung &amp; Verlauf</string>
+    <string name="analytics_all_objects">Alle Objekte</string>
+    <string name="analytics_trend_title">Compliance-Score Verlauf</string>
+    <string name="analytics_trend_empty">Mindestens 2 Audits für eine Trendkurve erforderlich.</string>
+
+    <string name="backup_password_label">Backup-Passwort (optional, AES-256)</string>
+    <string name="backup_password_placeholder">Leer lassen für unverschlüsselte ZIP-Datei</string>
+    <string name="backup_decrypt_title">Verschlüsseltes Backup entsperren</string>
+    <string name="backup_decrypt_hint">Diese Backup-Datei ist mit einem Passwort (AES-256-GCM) geschützt.</string>
+    <string name="backup_decrypt_action">Entschlüsseln &amp; importieren</string>
 </resources>

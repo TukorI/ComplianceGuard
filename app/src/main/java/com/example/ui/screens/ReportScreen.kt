@@ -1,98 +1,191 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.AuditEntity
-import com.example.ui.components.SignatureData
+import com.example.data.BrandingConfig
+import com.example.data.ChecklistItemEntity
 import com.example.ui.components.SignaturePad
-import com.example.viewmodel.AiState
+import com.example.ui.components.SignaturePreview
+import com.example.util.ComplianceLabels
+import com.example.util.PdfReportGenerator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+fun buildAuditJsonExport(
+    audit: AuditEntity?,
+    items: List<ChecklistItemEntity>,
+    reportText: String
+): String {
+    val root = JSONObject()
+    root.put("auditTitle", audit?.title.orEmpty())
+    root.put("category", audit?.category.orEmpty())
+    root.put("status", audit?.status.orEmpty())
+    root.put("company", audit?.companyName.orEmpty())
+    root.put("inspector", audit?.inspectorName.orEmpty())
+    root.put("location", audit?.locationAddress.orEmpty())
+    root.put("score", audit?.complianceScore ?: 100)
+    root.put("report", reportText)
+    if (audit != null && audit.signedAt > 0L) {
+        root.put("signedAt", audit.signedAt)
+    }
+    if (audit != null && audit.reportHash.isNotBlank()) {
+        root.put("reportHash", audit.reportHash)
+    }
+    val itemsArray = JSONArray()
+    items.forEach { item ->
+        itemsArray.put(
+            JSONObject()
+                .put("question", item.question)
+                .put("category", item.category)
+                .put("status", item.status)
+                .put("severity", item.severity)
+                .put("deadlineDays", item.deadlineDays)
+                .put("notes", item.notes)
+        )
+    }
+    root.put("items", itemsArray)
+    return root.toString(2)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReportScreen(
     audit: AuditEntity?,
-    executiveReport: String,
-    aiState: AiState,
+    items: List<ChecklistItemEntity>,
     onBack: () -> Unit,
     onGenerateReport: () -> Unit,
-    onLockAudit: (inspectorSignature: String, managerSignature: String) -> Unit
+    onSaveExecutiveReport: (String) -> Unit = {},
+    onLockAudit: (inspectorSignature: String, managerSignature: String) -> Unit,
+    brandingConfig: BrandingConfig = BrandingConfig()
 ) {
     val context = LocalContext.current
-    var inspectorSigned by remember { mutableStateOf(false) }
-    var managerSigned by remember { mutableStateOf(false) }
-    var inspectorSignature by remember { mutableStateOf("") }
-    var managerSignature by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val executiveReport = audit?.executiveReport.orEmpty()
+    val isLocked = audit?.isLocked() == true
+
+    var inspectorSigned by remember(audit?.id) { mutableStateOf(false) }
+    var managerSigned by remember(audit?.id) { mutableStateOf(false) }
+    var inspectorSignature by remember(audit?.id) { mutableStateOf("") }
+    var managerSignature by remember(audit?.id) { mutableStateOf("") }
     var showJsonDialog by remember { mutableStateOf(false) }
-    val isLocked = audit?.status == "Abgeschlossen"
+    var isExportingPdf by remember { mutableStateOf(false) }
+    var isEditingSummary by remember(audit?.id) { mutableStateOf(false) }
+    var editableSummary by remember(audit?.id, executiveReport) { mutableStateOf(executiveReport) }
+
+    val dateFormat = remember { SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.GERMANY) }
+
+    fun exportPdf(shouldPrint: Boolean) {
+        val currentAudit = audit ?: return
+        if (isExportingPdf) return
+        isExportingPdf = true
+        scope.launch {
+            try {
+                val pdfFile = withContext(Dispatchers.IO) {
+                    PdfReportGenerator.generatePdf(context, currentAudit, items, brandingConfig)
+                }
+                if (shouldPrint) {
+                    PdfReportGenerator.printPdf(
+                        context = context,
+                        pdfFile = pdfFile,
+                        jobName = "ComplianceGuard_${currentAudit.title}"
+                    )
+                } else {
+                    PdfReportGenerator.sharePdf(
+                        context = context,
+                        pdfFile = pdfFile,
+                        subject = "ComplianceGuard Bericht: ${currentAudit.title}"
+                    )
+                }
+            } catch (e: Exception) {
+                Toast.makeText(
+                    context,
+                    "PDF-Export fehlgeschlagen: ${e.localizedMessage ?: "Unbekannter Fehler"}",
+                    Toast.LENGTH_LONG
+                ).show()
+            } finally {
+                isExportingPdf = false
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Executive Bericht & PDF", fontWeight = FontWeight.Bold) },
+                title = { Text("Bericht & PDF-Export", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
                     }
                 },
                 actions = {
-                    if (executiveReport.isNotBlank()) {
-                        IconButton(onClick = {
-                            val htmlBuilder = StringBuilder()
-                            htmlBuilder.append("<html><head><meta charset='utf-8'><title>ComplianceGuard Audit Report</title></head><body style='font-family:sans-serif;padding:24px;'>")
-                            htmlBuilder.append("<h1 style='color:#1A237E;'>ComplianceGuard AI - Audit Bericht</h1>")
-                            htmlBuilder.append("<h2>${audit?.title}</h2>")
-                            htmlBuilder.append("<p><b>Status:</b> ${audit?.status}</p>")
-                            htmlBuilder.append("<p><b>Unternehmen:</b> ${audit?.companyName}</p>")
-                            htmlBuilder.append("<p><b>Prüfer:</b> ${audit?.inspectorName}</p>")
-                            htmlBuilder.append("<p><b>Standort:</b> ${audit?.locationAddress}</p>")
-                            htmlBuilder.append("<p><b>Compliance-Score:</b> <span style='font-size:18px;color:#2E7D32;'>${audit?.complianceScore}%</span></p>")
-                            htmlBuilder.append("<hr/>")
-                            htmlBuilder.append("<h3>Exekutive Zusammenfassung</h3>")
-                            htmlBuilder.append("<p>${executiveReport.replace("\n", "<br/>")}</p>")
-                            htmlBuilder.append("<hr/>")
-                            htmlBuilder.append("<p style='font-size:12px;color:#555;'>Rechtssicher digital gezeichnet und verifiziert mit ComplianceGuard AI.</p>")
-                            htmlBuilder.append("</body></html>")
-
-                            val sendIntent = Intent().apply {
-                                action = Intent.ACTION_SEND
-                                putExtra(Intent.EXTRA_SUBJECT, "ComplianceGuard Audit Report: ${audit?.title}")
-                                putExtra(Intent.EXTRA_TEXT, htmlBuilder.toString())
-                                type = "text/html"
-                            }
-                            context.startActivity(Intent.createChooser(sendIntent, "HTML / PDF Bericht exportieren"))
-                        }) {
-                            Icon(Icons.Default.Print, contentDescription = "PDF / HTML Export")
+                    if (audit != null) {
+                        IconButton(
+                            onClick = { exportPdf(shouldPrint = true) },
+                            enabled = !isExportingPdf
+                        ) {
+                            Icon(Icons.Default.Print, contentDescription = "Drucken / Als PDF speichern")
+                        }
+                        IconButton(
+                            onClick = { exportPdf(shouldPrint = false) },
+                            enabled = !isExportingPdf
+                        ) {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = "PDF teilen")
                         }
                         IconButton(onClick = {
                             val sendIntent = Intent().apply {
                                 action = Intent.ACTION_SEND
-                                putExtra(Intent.EXTRA_SUBJECT, "Audit-Bericht: ${audit?.title}")
-                                putExtra(Intent.EXTRA_TEXT, "Exekutiver Audit-Bericht (${audit?.title}):\n\n$executiveReport\n\nCompliance-Score: ${audit?.complianceScore}%")
+                                putExtra(Intent.EXTRA_SUBJECT, "Audit-Bericht: ${audit.title}")
+                                putExtra(
+                                    Intent.EXTRA_TEXT,
+                                    buildString {
+                                        append("Audit-Bericht (${audit.title})\n")
+                                        append("Compliance-Score: ${audit.complianceScore} %\n")
+                                        if (executiveReport.isNotBlank()) {
+                                            append("\n$executiveReport")
+                                        }
+                                    }
+                                )
                                 type = "text/plain"
                             }
-                            context.startActivity(Intent.createChooser(sendIntent, "Bericht teilen"))
+                            try {
+                                context.startActivity(Intent.createChooser(sendIntent, "Textbericht teilen"))
+                            } catch (_: Exception) {
+                                Toast.makeText(context, "Bericht konnte nicht geteilt werden", Toast.LENGTH_SHORT).show()
+                            }
                         }) {
-                            Icon(Icons.Default.Share, contentDescription = "Bericht teilen")
+                            Icon(Icons.Default.Share, contentDescription = "Text teilen")
                         }
                         IconButton(onClick = { showJsonDialog = true }) {
-                            Icon(Icons.Default.Code, contentDescription = "JSON Export")
+                            Icon(Icons.Default.Code, contentDescription = "JSON-Export")
                         }
                     }
                 }
@@ -107,6 +200,10 @@ fun ReportScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            if (isExportingPdf) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
@@ -117,13 +214,21 @@ fun ReportScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(audit?.title ?: "Audit", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = audit?.title ?: "Audit",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
                         if (isLocked) {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
                                 color = MaterialTheme.colorScheme.primaryContainer
                             ) {
-                                Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(12.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Gesperrt", style = MaterialTheme.typography.labelSmall)
@@ -131,53 +236,172 @@ fun ReportScreen(
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text("Kategorie: ${ComplianceLabels.categoryLabel(audit?.category.orEmpty())}", style = MaterialTheme.typography.bodyMedium)
+                    Text("Status: ${ComplianceLabels.auditStatusLabel(audit?.status.orEmpty())}", style = MaterialTheme.typography.bodyMedium)
                     Text("Unternehmen: ${audit?.companyName.orEmpty()}", style = MaterialTheme.typography.bodyMedium)
                     Text("Prüfer: ${audit?.inspectorName.orEmpty()}", style = MaterialTheme.typography.bodyMedium)
-                    Text("Standort: ${audit?.locationAddress.orEmpty()}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    if (!audit?.locationAddress.isNullOrBlank()) {
+                        Text(
+                            "Standort: ${audit?.locationAddress.orEmpty()}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text("Compliance-Score: ${audit?.complianceScore ?: 100}%", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Compliance-Score: ${audit?.complianceScore ?: 100} %",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
 
-            Button(
-                onClick = onGenerateReport,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-            ) {
-                Icon(Icons.Default.AutoAwesome, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Bericht mit Gemini AI erstellen / aktualisieren", fontWeight = FontWeight.Bold)
-            }
-
-            when (aiState) {
-                is AiState.Loading -> {
-                    Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
+            if (!isLocked) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            isEditingSummary = false
+                            onGenerateReport()
+                            Toast.makeText(context, "Zusammenfassung lokal erstellt", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("generate_local_summary_button")
+                    ) {
+                        Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            if (executiveReport.isBlank()) "Zusammenfassung erstellen" else "Neu erstellen",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            editableSummary = executiveReport
+                            isEditingSummary = !isEditingSummary
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("edit_summary_button")
+                    ) {
+                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(if (isEditingSummary) "Abbrechen" else "Bearbeiten")
                     }
                 }
-                else -> {}
             }
 
-            if (executiveReport.isNotBlank()) {
-                Card(
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+            if (isEditingSummary && !isLocked) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            "Prüfbericht bearbeiten",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        OutlinedTextField(
+                            value = editableSummary,
+                            onValueChange = { editableSummary = it },
+                            label = { Text("Zusammenfassender Prüfbericht") },
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 6
+                        )
+                        Button(
+                            onClick = {
+                                onSaveExecutiveReport(editableSummary.trim())
+                                isEditingSummary = false
+                                Toast.makeText(context, "Bericht gespeichert", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("save_summary_button")
+                        ) {
+                            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Zusammenfassung speichern")
+                        }
+                    }
+                }
+            } else if (executiveReport.isNotBlank()) {
+                Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(20.dp)) {
                         Text("Zusammenfassender Prüfbericht", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(executiveReport, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
-
-                // Digital Signatures
+            } else {
                 Card(
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
                 ) {
-                    Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Text("Rechtssicheres Sign-off (Unterschriften)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        
+                    Text(
+                        "Es wurde noch keine Zusammenfassung gespeichert. Erstellen Sie oben automatisch eine strukturierte Zusammenfassung aus den Prüfpunkten oder verfassen Sie einen eigenen Text.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
+
+            // Digital Signatures
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Digitale Unterschriften & Abschluss", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+
+                    if (isLocked && audit != null) {
+                        SignaturePreview(
+                            title = "Unterschrift Prüfer (${audit.inspectorName})",
+                            encodedSignature = audit.inspectorSignature
+                        )
+                        HorizontalDivider()
+                        SignaturePreview(
+                            title = "Unterschrift Objekt- / Geschäftsführung",
+                            encodedSignature = audit.managerSignature
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        "Abgeschlossen & gesperrt (Schreibschutz aktiv)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                                if (audit.signedAt > 0L) {
+                                    Text(
+                                        "Signiert am: ${dateFormat.format(Date(audit.signedAt))}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                                if (audit.reportHash.isNotBlank()) {
+                                    Text(
+                                        "SHA-256: ${audit.reportHash.take(24)}…",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                        }
+                    } else {
                         SignaturePad(
                             title = "Unterschrift Prüfer (${audit?.inspectorName.orEmpty()})",
                             onSignatureCaptured = { signature ->
@@ -190,7 +414,7 @@ fun ReportScreen(
                             }
                         )
 
-                        Divider()
+                        HorizontalDivider()
 
                         SignaturePad(
                             title = "Unterschrift Objekt- / Geschäftsführung",
@@ -211,7 +435,7 @@ fun ReportScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    "Beide Unterschriften erfasst. Audit ist signiert.",
+                                    "Beide Unterschriften erfasst. Das Audit kann jetzt abgeschlossen werden.",
                                     modifier = Modifier.padding(12.dp),
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Bold,
@@ -220,57 +444,33 @@ fun ReportScreen(
                             }
                         }
 
-                        if (!isLocked) {
-                            Button(
-                                onClick = {
-                                    if (inspectorSigned && managerSigned) {
-                                        onLockAudit(inspectorSignature, managerSignature)
-                                    }
-                                },
-                                enabled = inspectorSigned && managerSigned,
-                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary),
-                                modifier = Modifier.fillMaxWidth().height(48.dp)
-                            ) {
-                                Icon(Icons.Default.Lock, contentDescription = null)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Audit final abschließen & revisionssicher sperren")
-                            }
-                        } else {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Audit ist revisionssicher abgeschlossen und schreibgeschützt.", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                        Button(
+                            onClick = {
+                                if (inspectorSigned && managerSigned) {
+                                    onLockAudit(inspectorSignature, managerSignature)
                                 }
-                            }
+                            },
+                            enabled = inspectorSigned && managerSigned,
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary),
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            Icon(Icons.Default.Lock, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Audit abschließen & sperren")
                         }
                     }
-                }
-            } else if (aiState !is AiState.Loading) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("Klicken Sie oben, um den professionellen AI-Bericht zu generieren.", color = MaterialTheme.colorScheme.outline)
                 }
             }
         }
     }
 
     if (showJsonDialog) {
-        val jsonExport = "{\n  \"auditTitle\": \"${audit?.title}\",\n  \"category\": \"${audit?.category}\",\n  \"company\": \"${audit?.companyName}\",\n  \"score\": ${audit?.complianceScore},\n  \"report\": ${org.json.JSONObject.quote(executiveReport)}\n}"
+        val jsonExport = remember(audit, items, executiveReport) {
+            buildAuditJsonExport(audit, items, executiveReport)
+        }
         AlertDialog(
             onDismissRequest = { showJsonDialog = false },
-            title = { Text("Audit-Template & Bericht (JSON)") },
+            title = { Text("Audit-Export (JSON)") },
             text = {
                 OutlinedTextField(
                     value = jsonExport,
@@ -278,7 +478,7 @@ fun ReportScreen(
                     readOnly = true,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(200.dp)
+                        .height(220.dp)
                 )
             },
             confirmButton = {
@@ -286,9 +486,13 @@ fun ReportScreen(
                     val shareIntent = Intent().apply {
                         action = Intent.ACTION_SEND
                         putExtra(Intent.EXTRA_TEXT, jsonExport)
-                        type = "text/plain"
+                        type = "application/json"
                     }
-                    context.startActivity(Intent.createChooser(shareIntent, "JSON Template teilen"))
+                    try {
+                        context.startActivity(Intent.createChooser(shareIntent, "JSON teilen"))
+                    } catch (_: Exception) {
+                        Toast.makeText(context, "JSON konnte nicht geteilt werden", Toast.LENGTH_SHORT).show()
+                    }
                     showJsonDialog = false
                 }) {
                     Text("JSON teilen")

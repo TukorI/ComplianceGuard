@@ -1,6 +1,6 @@
 {
-  "name": "ComplianceGuard AI",
-  "description": "Intelligente Betriebs- und Compliance-Prüfung mit KI-gestützter Multimodal-Inspektion",
+  "name": "ComplianceGuard",
+  "description": "Lokale Open-Source-App für Audits, Checklisten, Foto-Markierungen, digitale Signaturen, ZIP-Backups und PDF-Berichte",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

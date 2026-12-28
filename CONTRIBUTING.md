@@ -7,7 +7,7 @@ Vielen Dank für dein Interesse an ComplianceGuard.
 - Android Studio
 - JDK 17 oder höher
 - Android SDK API 37
-- Firebase-Konfiguration für die Firebase-Features
+- Keine API-Schlüssel oder Cloud-Konten erforderlich (100 % lokaler FOSS-Build)
 
 ## Änderungen vorbereiten
 

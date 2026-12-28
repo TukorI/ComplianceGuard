@@ -1,29 +1,31 @@
 # Datenschutz und Datenverarbeitung
 
-## Lokale Daten
+## 100 % lokale Datenverarbeitung
 
-ComplianceGuard speichert Audits, Prüfpunkte, Notizen, Fotos, Signaturen und Bericht-Metadaten lokal mit Room. Die Datenbank wird nicht für Cloud- oder Geräteübertragungs-Backups freigegeben.
+ComplianceGuard arbeitet vollständig offline und benötigt keine `INTERNET`-Berechtigung. Alle Audits, Prüfpunkte, Notizen, Beweisfotos, Markierungen, Signaturen, Vorlagen sowie das optionale Firmen-Branding (Name, Fußzeile, Logo) werden ausschließlich lokal auf dem Gerät gespeichert (`Room`, `SharedPreferences`, interner App-Speicher). Es sind keine Firebase-, Tracking-, Analyse- oder Werbe-SDKs enthalten.
 
-## Datenfreigabe
+## Lokale Benachrichtigungen (optional)
 
-Bei Benutzeraktionen können folgende Daten geteilt werden:
+Frist-Erinnerungen sind standardmäßig deaktiviert und werden bei Aktivierung rein lokal über `NotificationCompat` erzeugt, ohne Cloud-Push-Dienste.
 
-- CSV-Export
-- HTML-/Text-Bericht
-- JSON-Export
-- Vollständiges Datenbank-Backup
-- KI-Bilder und Prüfungsaufforderungen
+## Manuelle Datenfreigabe
+
+Daten verlassen das Gerät nur auf ausdrückliche Benutzeraktion:
+
+- PDF-Bericht (inkl. Beweisfotos und optionalem Firmenlogo) und Druckauftrag
+- CSV-, JSON- und Checklisten-Vorlagen-Export
+- Vollständiges ZIP-Backup inkl. Beweisfotos, Firmen-Branding und optionaler AES-256-GCM-Verschlüsselung
 
 Vor einer Freigabe sollte geprüft werden, ob die Daten personenbezogene oder vertrauliche Informationen enthalten.
 
-## Firebase und KI
+## Vor dem kommerziellen Einsatz ergänzen
 
-Wenn Firebase-Funktionen aktiviert sind, werden Bilddaten und Aufforderungen für die KI-Verarbeitung an den konfigurierten Firebase-/Gemini-Dienst gesendet. Eine Produktionsdatenschutzerklärung muss den Anbieter, Zweck, Aufbewahrung und die Rechtsgrundlage dokumentieren.
+- Verantwortliche Stelle (Name, Anschrift, geschäftliche E-Mail-Adresse)
+- Konkrete Rechtsgrundlagen (Art. 6 DSGVO), Speicherdauern und Betroffenenrechte (Auskunft, Löschung, Widerspruch)
+- Öffentlich erreichbare URL für Store-Einträge (Google Play / F-Droid)
 
 ## Empfehlungen
 
 - Keine Produktiv-Audits auf nicht verwalteten Geräten speichern.
-- Geräteverschlüsselung und Gerätesperre verwenden.
-- Zugriff nur für autorisierte Personen ermöglichen.
-- Backups verschlüsselt aufbewahren.
-- Lösch-, Aufbewahrungs- und Exportregelungen dokumentieren.
+- Geräteverschlüsselung und optionale biometrische App-Sperre verwenden.
+- Backups sicher und verschlüsselt aufbewahren.

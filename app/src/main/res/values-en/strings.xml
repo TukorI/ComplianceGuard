@@ -1,0 +1,46 @@
+<resources>
+    <string name="app_name">ComplianceGuard</string>
+    <string name="app_subtitle">Audit &amp; Inspection</string>
+    <string name="action_back">Back</string>
+    <string name="action_close">Close</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_save">Save</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_new_audit">New Audit</string>
+    <string name="action_statistics">Statistics</string>
+    <string name="action_settings">Settings &amp; Branding</string>
+    <string name="action_backup">Backup &amp; Restore</string>
+    <string name="action_toggle_theme">Toggle theme</string>
+    <string name="action_import_templates">Import</string>
+    <string name="action_export_templates">Export</string>
+    <string name="action_delete_template">Delete template</string>
+
+    <string name="dashboard_hero_title">Structured On-Site Audits</string>
+    <string name="dashboard_hero_subtitle">Checklists, photo markup, digital signatures, PDF reports, and encrypted ZIP backups — 100% local on your device.</string>
+    <string name="dashboard_search_placeholder">Search audit, company, or inspector…</string>
+    <string name="dashboard_empty_title">No audits created yet</string>
+    <string name="dashboard_empty_filtered">No matching audits found</string>
+    <string name="dashboard_start_first">Start first audit</string>
+
+    <string name="new_audit_title">Create New Audit</string>
+    <string name="new_audit_subtitle">Choose an inspection category or custom template. Previous companies, inspectors, and sites are suggested automatically.</string>
+    <string name="new_audit_name_label">Audit title (e.g. Main Street Branch)</string>
+    <string name="new_audit_category_label">Inspection category</string>
+    <string name="new_audit_template_label">Checklist template (optional)</string>
+    <string name="new_audit_default_template">Default category checklist</string>
+    <string name="new_audit_company_label">Company / Site name</string>
+    <string name="new_audit_inspector_label">Inspector name</string>
+    <string name="new_audit_location_label">Location / Address (optional)</string>
+    <string name="new_audit_submit">Start audit &amp; create checklist</string>
+
+    <string name="analytics_title">Analytics &amp; Score Trend</string>
+    <string name="analytics_all_objects">All sites</string>
+    <string name="analytics_trend_title">Compliance Score Trend</string>
+    <string name="analytics_trend_empty">At least 2 audits are required to plot a score trend.</string>
+
+    <string name="backup_password_label">Backup password (optional, AES-256)</string>
+    <string name="backup_password_placeholder">Leave blank for standard ZIP archive</string>
+    <string name="backup_decrypt_title">Unlock encrypted backup</string>
+    <string name="backup_decrypt_hint">This backup file is protected with a password (AES-256-GCM).</string>
+    <string name="backup_decrypt_action">Decrypt &amp; import</string>
+</resources>

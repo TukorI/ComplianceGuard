@@ -1,0 +1,7 @@
+• 100% offline FOSS release with no Firebase or internet permission
+• Autocomplete quick-picks for company, inspector, and site plus JSON template export/import
+• Score trend chart with per-company/site filter in Analytics
+• Optional AES-256-GCM password encryption for full ZIP backups
+• Offline Photo Markup, local executive summary editor, voice dictation, and local deadline reminders
+• Multi-page PDF reports with KPI strip, priority defects box, evidence photos, and page numbering
+• Bilingual German & English UI

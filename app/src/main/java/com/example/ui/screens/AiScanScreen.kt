@@ -1,10 +1,17 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Color as AndroidColor
 import android.graphics.ImageDecoder
+import android.graphics.Paint
+import android.graphics.Path as AndroidPath
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -19,60 +26,208 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddAPhoto
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.example.viewmodel.AiState
+import androidx.core.content.ContextCompat
+import com.example.util.ComplianceLabels
+import com.example.util.EvidencePhotoStorage
+import java.io.File
+import kotlin.math.min
+
+private const val MAX_BITMAP_DIMENSION_PX = 1600
+
+/**
+ * Renders view-space strokes onto a mutable ARGB_8888 copy of [source],
+ * accounting for [ContentScale.Fit] letterboxing so marks align with what the user drew.
+ */
+fun renderAnnotatedBitmap(
+    source: Bitmap,
+    strokes: List<List<Offset>>,
+    canvasSize: IntSize,
+    strokeWidthPx: Float = 10f
+): Bitmap {
+    val safeSource = source.copy(Bitmap.Config.ARGB_8888, true)
+    if (strokes.isEmpty() || canvasSize.width <= 0 || canvasSize.height <= 0) {
+        return safeSource
+    }
+
+    val scale = min(
+        canvasSize.width.toFloat() / safeSource.width.toFloat(),
+        canvasSize.height.toFloat() / safeSource.height.toFloat()
+    )
+    if (scale <= 0f) return safeSource
+
+    val drawnWidth = safeSource.width * scale
+    val drawnHeight = safeSource.height * scale
+    val offsetX = (canvasSize.width - drawnWidth) / 2f
+    val offsetY = (canvasSize.height - drawnHeight) / 2f
+
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.RED
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = (strokeWidthPx / scale).coerceAtLeast(4f)
+    }
+
+    val canvas = AndroidCanvas(safeSource)
+    strokes.forEach { stroke ->
+        if (stroke.size >= 2) {
+            val path = AndroidPath()
+            val startX = (stroke.first().x - offsetX) / scale
+            val startY = (stroke.first().y - offsetY) / scale
+            path.moveTo(startX, startY)
+            for (i in 1 until stroke.size) {
+                path.lineTo((stroke[i].x - offsetX) / scale, (stroke[i].y - offsetY) / scale)
+            }
+            canvas.drawPath(path, paint)
+        } else if (stroke.size == 1) {
+            val px = (stroke[0].x - offsetX) / scale
+            val py = (stroke[0].y - offsetY) / scale
+            canvas.drawCircle(px, py, paint.strokeWidth / 2f, paint)
+        }
+    }
+    return safeSource
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AiScanScreen(
     auditId: Long,
-    aiState: AiState,
     onBack: () -> Unit,
-    onRunInspection: (Bitmap, String, Long) -> Unit,
-    onResetState: () -> Unit
+    onSaveFinding: (
+        auditId: Long,
+        annotatedBitmap: Bitmap,
+        title: String,
+        notes: String,
+        severity: String,
+        deadlineDays: Int,
+        onComplete: (Boolean) -> Unit
+    ) -> Unit
 ) {
     val context = LocalContext.current
     var originalBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var annotationPaths by remember { mutableStateOf(listOf<Path>()) }
-    var currentPath by remember { mutableStateOf(Path()) }
-    var prompt by remember { mutableStateOf("Analysiere dieses annotierte Bild auf Sicherheits-, Hygiene- oder Compliance-Mängel (OSHA, HACCP, ISO).") }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var strokes by remember { mutableStateOf<List<List<Offset>>>(emptyList()) }
+    var currentStroke by remember { mutableStateOf<List<Offset>>(emptyList()) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    var findingTitle by remember { mutableStateOf("") }
+    var findingNotes by remember { mutableStateOf("") }
+    var selectedSeverity by remember { mutableStateOf("High") }
+    var selectedDeadlineDays by remember { mutableStateOf(7) }
+    var isSaving by remember { mutableStateOf(false) }
 
-    val launcher = rememberLauncherForActivityResult(
+    fun loadBitmapFromUri(uri: Uri) {
+        loadError = null
+        originalBitmap = try {
+            val decoded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.isMutableRequired = true
+                    val maxSide = maxOf(info.size.width, info.size.height)
+                    if (maxSide > MAX_BITMAP_DIMENSION_PX) {
+                        val ratio = MAX_BITMAP_DIMENSION_PX.toFloat() / maxSide.toFloat()
+                        decoder.setTargetSize(
+                            (info.size.width * ratio).toInt().coerceAtLeast(1),
+                            (info.size.height * ratio).toInt().coerceAtLeast(1)
+                        )
+                    }
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val raw = MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
+                val maxSide = maxOf(raw.width, raw.height)
+                if (maxSide > MAX_BITMAP_DIMENSION_PX) {
+                    val ratio = MAX_BITMAP_DIMENSION_PX.toFloat() / maxSide.toFloat()
+                    Bitmap.createScaledBitmap(
+                        raw,
+                        (raw.width * ratio).toInt().coerceAtLeast(1),
+                        (raw.height * ratio).toInt().coerceAtLeast(1),
+                        true
+                    )
+                } else {
+                    raw
+                }
+            }
+            decoded.copy(Bitmap.Config.ARGB_8888, true)
+        } catch (e: Exception) {
+            loadError = "Foto konnte nicht geladen werden: ${e.localizedMessage ?: "Unbekannter Fehler"}"
+            null
+        }
+        strokes = emptyList()
+        currentStroke = emptyList()
+    }
+
+    val galleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
-            originalBitmap = try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri))
-                } else {
-                    @Suppress("DEPRECATION")
-                    MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
-                }
-            } catch (e: Exception) {
-                null
-            }
-            annotationPaths = emptyList()
+            loadBitmapFromUri(uri)
+        }
+    }
+
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val capturedUri = pendingCameraUri
+        val tempFile = pendingCameraFile
+        if (success && capturedUri != null) {
+            loadBitmapFromUri(capturedUri)
+        }
+        runCatching { tempFile?.delete() }
+        pendingCameraUri = null
+        pendingCameraFile = null
+    }
+
+    fun launchCamera() {
+        try {
+            val (file, uri) = EvidencePhotoStorage.createTempCameraUri(context)
+            pendingCameraFile = file
+            pendingCameraUri = uri
+            takePictureLauncher.launch(uri)
+        } catch (_: Exception) {
+            Toast.makeText(context, "Kamera konnte nicht gestartet werden", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchCamera()
+        } else {
+            Toast.makeText(context, "Kameraberechtigung wird für Direktaufnahmen benötigt", Toast.LENGTH_SHORT).show()
         }
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("KI-Sichtprüfung & Foto-Markup", fontWeight = FontWeight.Bold) },
+                title = { Text("Foto-Markierung & Mangel", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
@@ -87,18 +242,60 @@ fun AiScanScreen(
                 .padding(padding)
                 .padding(20.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                "Wählen Sie ein Foto und markieren Sie Mängel direkt auf dem Bild (Foto-Annotation), bevor Sie die Gemini KI-Sichtprüfung starten.",
+                "Nehmen Sie ein Foto auf oder wählen Sie ein Bild aus der Galerie. Markieren Sie auffällige Stellen rot direkt im Foto und speichern Sie den Befund lokal in der Checkliste.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        val hasPermission = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.CAMERA
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (hasPermission) {
+                            launchCamera()
+                        } else {
+                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("photo_markup_camera_button")
+                ) {
+                    Icon(Icons.Default.AddAPhoto, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Kamera")
+                }
+                OutlinedButton(
+                    onClick = {
+                        galleryLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("photo_markup_gallery_button")
+                ) {
+                    Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Galerie")
+                }
+            }
+
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(260.dp),
+                    .height(280.dp),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
             ) {
@@ -106,156 +303,203 @@ fun AiScanScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (originalBitmap != null) {
+                    val bitmap = originalBitmap
+                    if (bitmap != null) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .pointerInput(Unit) {
+                                .onSizeChanged { canvasSize = it }
+                                .pointerInput(bitmap) {
                                     detectDragGestures(
                                         onDragStart = { offset ->
-                                            currentPath = Path().apply { moveTo(offset.x, offset.y) }
+                                            currentStroke = listOf(offset)
                                         },
                                         onDrag = { change, _ ->
-                                            currentPath.lineTo(change.position.x, change.position.y)
-                                            annotationPaths = annotationPaths + listOf(currentPath)
+                                            change.consume()
+                                            currentStroke = currentStroke + change.position
                                         },
                                         onDragEnd = {
-                                            annotationPaths = annotationPaths + listOf(currentPath)
-                                            currentPath = Path()
+                                            if (currentStroke.isNotEmpty()) {
+                                                strokes = strokes + listOf(currentStroke)
+                                                currentStroke = emptyList()
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            currentStroke = emptyList()
                                         }
                                     )
                                 }
                         ) {
                             Image(
-                                bitmap = originalBitmap!!.asImageBitmap(),
-                                contentDescription = "Annotiertes Inspektionsfoto",
+                                bitmap = bitmap.asImageBitmap(),
+                                contentDescription = "Markiertes Beweisfoto",
+                                contentScale = ContentScale.Fit,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .clip(RoundedCornerShape(16.dp))
                             )
                             Canvas(modifier = Modifier.fillMaxSize()) {
-                                annotationPaths.forEach { path ->
-                                    drawPath(
-                                        path = path,
-                                        color = Color.Red,
-                                        style = Stroke(width = 6.dp.toPx())
-                                    )
-                                }
+                                val strokeStyle = Stroke(
+                                    width = 5.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
+                                (strokes + listOfNotNull(currentStroke.takeIf { it.isNotEmpty() }))
+                                    .forEach { pts ->
+                                        if (pts.size >= 2) {
+                                            val path = Path().apply {
+                                                moveTo(pts[0].x, pts[0].y)
+                                                for (i in 1 until pts.size) {
+                                                    lineTo(pts[i].x, pts[i].y)
+                                                }
+                                            }
+                                            drawPath(path = path, color = Color.Red, style = strokeStyle)
+                                        } else if (pts.size == 1) {
+                                            drawCircle(color = Color.Red, radius = 3.dp.toPx(), center = pts[0])
+                                        }
+                                    }
                             }
                         }
                     } else {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.clickable {
-                                launcher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            }
+                            verticalArrangement = Arrangement.Center,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clickable {
+                                    galleryLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                }
                         ) {
                             Icon(
                                 imageVector = Icons.Default.AddAPhoto,
-                                contentDescription = null,
+                                contentDescription = "Foto auswählen",
                                 modifier = Modifier.size(48.dp),
                                 tint = MaterialTheme.colorScheme.primary
                             )
                             Spacer(modifier = Modifier.height(8.dp))
-                            Text("Foto für Annotation auswählen", fontWeight = FontWeight.SemiBold)
+                            Text("Foto aufnehmen oder aus Galerie wählen", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
             }
 
+            if (loadError != null) {
+                Text(
+                    text = loadError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+
             if (originalBitmap != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                OutlinedButton(
+                    onClick = {
+                        strokes = emptyList()
+                        currentStroke = emptyList()
+                    },
+                    enabled = strokes.isNotEmpty(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = { annotationPaths = emptyList() },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Zeichnung löschen")
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            launcher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Anderes Foto")
-                    }
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Markierungen löschen")
                 }
             }
 
             OutlinedTextField(
-                value = prompt,
-                onValueChange = { prompt = it },
-                label = { Text("Inspektionsfokus / Markierungsbeschreibung") },
+                value = findingTitle,
+                onValueChange = { findingTitle = it },
+                label = { Text("Befund / Mangelbezeichnung *") },
+                placeholder = { Text("z. B. Fehlende Absturzsicherung an Gerüst Ost") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("photo_markup_title_input")
+            )
+
+            OutlinedTextField(
+                value = findingNotes,
+                onValueChange = { findingNotes = it },
+                label = { Text("Beschreibung / Maßnahme (optional)") },
                 modifier = Modifier.fillMaxWidth(),
                 minLines = 3
             )
 
+            Text("Schweregrad", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("Low", "Medium", "High", "Critical").forEach { sev ->
+                    FilterChip(
+                        selected = selectedSeverity == sev,
+                        onClick = { selectedSeverity = sev },
+                        label = { Text(ComplianceLabels.severityLabel(sev)) }
+                    )
+                }
+            }
+
+            Text("Behebungsfrist", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(1, 3, 7, 14, 30).forEach { days ->
+                    FilterChip(
+                        selected = selectedDeadlineDays == days,
+                        onClick = { selectedDeadlineDays = days },
+                        label = { Text("$days Tg.") }
+                    )
+                }
+            }
+
             Button(
                 onClick = {
-                    if (originalBitmap != null) {
-                        val annotatedBitmap = originalBitmap!!.copy(Bitmap.Config.ARGB_8888, true)
-                        onRunInspection(annotatedBitmap, prompt, auditId)
+                    val bitmap = originalBitmap ?: return@Button
+                    if (isSaving || findingTitle.isBlank()) return@Button
+                    isSaving = true
+                    val allStrokes = if (currentStroke.isNotEmpty()) {
+                        strokes + listOf(currentStroke)
+                    } else {
+                        strokes
+                    }
+                    val annotatedBitmap = renderAnnotatedBitmap(
+                        source = bitmap,
+                        strokes = allStrokes,
+                        canvasSize = canvasSize
+                    )
+                    onSaveFinding(
+                        auditId,
+                        annotatedBitmap,
+                        findingTitle,
+                        findingNotes,
+                        selectedSeverity,
+                        selectedDeadlineDays
+                    ) { success ->
+                        isSaving = false
+                        if (success) {
+                            Toast.makeText(context, "Markiertes Foto als Mangel gespeichert", Toast.LENGTH_SHORT).show()
+                            onBack()
+                        } else {
+                            Toast.makeText(context, "Befund konnte nicht gespeichert werden", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp),
-                enabled = originalBitmap != null && aiState !is AiState.Loading
+                    .height(50.dp)
+                    .testTag("photo_markup_save_button"),
+                enabled = originalBitmap != null && findingTitle.isNotBlank() && !isSaving
             ) {
-                Icon(Icons.Default.AutoAwesome, contentDescription = null)
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                } else {
+                    Icon(Icons.Default.Save, contentDescription = null)
+                }
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Mit Gemini AI analysieren", fontWeight = FontWeight.Bold)
-            }
-
-            when (aiState) {
-                is AiState.Loading -> {
-                    Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                }
-                is AiState.Success -> {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text("KI-Inspektionsbericht", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(aiState.resultText, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Button(
-                                onClick = {
-                                    onResetState()
-                                    onBack()
-                                }
-                            ) {
-                                Text("Ergebnis zur Checkliste übernehmen")
-                            }
-                        }
-                    }
-                }
-                is AiState.Error -> {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text("Fehler", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onErrorContainer)
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(aiState.message, color = MaterialTheme.colorScheme.onErrorContainer)
-                        }
-                    }
-                }
-                else -> {}
+                Text("Als Mangel in Checkliste speichern", fontWeight = FontWeight.Bold)
             }
         }
     }
