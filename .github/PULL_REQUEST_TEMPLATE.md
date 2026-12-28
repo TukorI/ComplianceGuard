@@ -4,7 +4,7 @@ Beschreibe Problem und Lösung.
 
 ## Änderungen
 
-- 
+- Keine
 
 ## Tests
 
