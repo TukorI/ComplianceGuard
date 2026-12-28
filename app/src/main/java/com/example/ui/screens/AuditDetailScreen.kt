@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -11,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -27,18 +29,24 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.core.content.ContextCompat
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import coil.compose.rememberAsyncImagePainter
+import com.example.R
 import com.example.data.AuditEntity
 import com.example.data.ChecklistItemEntity
+import com.example.ui.components.PhotoPreviewDialog
 import com.example.ui.theme.StatusFailed
 import com.example.ui.theme.StatusNeutral
 import com.example.ui.theme.StatusPassed
@@ -48,6 +56,19 @@ import com.example.util.EvidencePhotoStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.nio.charset.StandardCharsets
+
+enum class ChecklistFilter { ALL, PENDING, FAILED }
+
+internal fun filterChecklistItems(
+    items: List<ChecklistItemEntity>,
+    filter: ChecklistFilter
+): List<ChecklistItemEntity> = when (filter) {
+    ChecklistFilter.ALL -> items
+    ChecklistFilter.PENDING -> items.filter { it.status == "Pending" }
+    ChecklistFilter.FAILED -> items.filter { it.status == "Failed" }
+}
 
 fun escapeCsv(value: String): String {
     val safeValue = if (value.trimStart().firstOrNull() in listOf('=', '+', '-', '@')) {
@@ -56,6 +77,37 @@ fun escapeCsv(value: String): String {
         value
     }
     return "\"${safeValue.replace("\"", "\"\"")}\""
+}
+
+internal fun writeCsvReportFile(
+    context: Context,
+    audit: AuditEntity?,
+    items: List<ChecklistItemEntity>,
+    headerRow: String = "Frage;Kategorie;Status;Schweregrad;Frist;Notiz",
+    daysLabel: (Int) -> String = { "$it Tage" }
+): File {
+    val csvBuilder = StringBuilder()
+    csvBuilder.append('\uFEFF') // UTF-8 BOM for clean Excel / LibreOffice import
+    csvBuilder.append(headerRow).append('\n')
+    items.forEach { item ->
+        csvBuilder.append(
+            "${escapeCsv(item.question)};" +
+                "${escapeCsv(ComplianceLabels.categoryLabel(item.category))};" +
+                "${escapeCsv(ComplianceLabels.itemStatusLabel(item.status))};" +
+                "${escapeCsv(ComplianceLabels.severityLabel(item.severity))};" +
+                "${escapeCsv(daysLabel(item.deadlineDays))};" +
+                "${escapeCsv(item.notes)}\n"
+        )
+    }
+    val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+    val safeTitle = audit?.title.orEmpty()
+        .replace(Regex("[^A-Za-z0-9_-]"), "_")
+        .trim('_')
+        .ifBlank { "Audit" }
+        .take(40)
+    val outFile = File(exportDir, "ComplianceGuard_${safeTitle}_${audit?.id ?: 0L}.csv")
+    outFile.writeText(csvBuilder.toString(), StandardCharsets.UTF_8)
+    return outFile
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -72,10 +124,18 @@ fun AuditDetailScreen(
     onOpenReport: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showAddDialog by remember { mutableStateOf(false) }
     var showSaveTemplateDialog by remember { mutableStateOf(false) }
     var templateName by remember { mutableStateOf("") }
+    var selectedFilter by remember { mutableStateOf(ChecklistFilter.ALL) }
+    var previewPhotoItem by remember { mutableStateOf<ChecklistItemEntity?>(null) }
     val isLocked = audit?.isLocked() == true
+
+    val checkedCount = remember(items) { items.count { it.status != "Pending" } }
+    val pendingCount = remember(items) { items.count { it.status == "Pending" } }
+    val failedCount = remember(items) { items.count { it.status == "Failed" } }
+    val filteredItems = remember(items, selectedFilter) { filterChecklistItems(items, selectedFilter) }
 
     Scaffold(
         topBar = {
@@ -83,12 +143,15 @@ fun AuditDetailScreen(
                 title = {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(audit?.title ?: "Audit-Details", fontWeight = FontWeight.Bold)
+                            Text(
+                                audit?.title ?: stringResource(R.string.detail_title_fallback),
+                                fontWeight = FontWeight.Bold
+                            )
                             if (isLocked) {
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Icon(
                                     Icons.Default.Lock,
-                                    contentDescription = "Gesperrt",
+                                    contentDescription = stringResource(R.string.detail_locked_icon),
                                     modifier = Modifier.size(16.dp),
                                     tint = MaterialTheme.colorScheme.primary
                                 )
@@ -103,7 +166,10 @@ fun AuditDetailScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back)
+                        )
                     }
                 },
                 actions = {
@@ -112,38 +178,57 @@ fun AuditDetailScreen(
                             templateName = audit?.title.orEmpty().take(40)
                             showSaveTemplateDialog = true
                         }) {
-                            Icon(Icons.Default.BookmarkAdd, contentDescription = "Als Vorlage speichern")
+                            Icon(
+                                Icons.Default.BookmarkAdd,
+                                contentDescription = stringResource(R.string.detail_save_as_template)
+                            )
                         }
                     }
                     IconButton(onClick = {
-                        val csvBuilder = StringBuilder()
-                        csvBuilder.append("Frage;Kategorie;Status;Schweregrad;Frist;Notiz\n")
-                        items.forEach { item ->
-                            csvBuilder.append(
-                                "${escapeCsv(item.question)};" +
-                                    "${escapeCsv(ComplianceLabels.categoryLabel(item.category))};" +
-                                    "${escapeCsv(ComplianceLabels.itemStatusLabel(item.status))};" +
-                                    "${escapeCsv(ComplianceLabels.severityLabel(item.severity))};" +
-                                    "${escapeCsv("${item.deadlineDays} Tage")};" +
-                                    "${escapeCsv(item.notes)}\n"
-                            )
-                        }
-                        val sendIntent = Intent().apply {
-                            action = Intent.ACTION_SEND
-                            putExtra(Intent.EXTRA_SUBJECT, "ComplianceGuard CSV-Export: ${audit?.title.orEmpty()}")
-                            putExtra(Intent.EXTRA_TEXT, csvBuilder.toString())
-                            type = "text/csv"
-                        }
-                        try {
-                            context.startActivity(Intent.createChooser(sendIntent, "CSV / Excel exportieren"))
-                        } catch (_: Exception) {
-                            Toast.makeText(context, "CSV konnte nicht geteilt werden", Toast.LENGTH_SHORT).show()
+                        scope.launch {
+                            try {
+                                val csvFile = withContext(Dispatchers.IO) {
+                                    writeCsvReportFile(context, audit, items)
+                                }
+                                val csvUri = FileProvider.getUriForFile(
+                                    context,
+                                    "${context.packageName}.fileprovider",
+                                    csvFile
+                                )
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/csv"
+                                    putExtra(
+                                        Intent.EXTRA_SUBJECT,
+                                        "ComplianceGuard CSV-Export: ${audit?.title.orEmpty()}"
+                                    )
+                                    putExtra(Intent.EXTRA_STREAM, csvUri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(
+                                    Intent.createChooser(
+                                        sendIntent,
+                                        context.getString(R.string.detail_csv_share_title)
+                                    )
+                                )
+                            } catch (_: Exception) {
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.detail_csv_share_error),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
                         }
                     }) {
-                        Icon(Icons.Default.Download, contentDescription = "CSV-Export")
+                        Icon(
+                            Icons.Default.Download,
+                            contentDescription = stringResource(R.string.detail_csv_export)
+                        )
                     }
                     IconButton(onClick = onOpenReport) {
-                        Icon(Icons.Default.Description, contentDescription = "Bericht")
+                        Icon(
+                            Icons.Default.Description,
+                            contentDescription = stringResource(R.string.detail_report)
+                        )
                     }
                 }
             )
@@ -162,21 +247,25 @@ fun AuditDetailScreen(
                 ) {
                     OutlinedButton(
                         onClick = onOpenAiScan,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
                         enabled = !isLocked
                     ) {
                         Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Foto-Markup")
+                        Text(stringResource(R.string.detail_photo_markup))
                     }
 
                     Button(
                         onClick = onOpenReport,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Bericht")
+                        Text(stringResource(R.string.detail_report))
                     }
                 }
             }
@@ -184,7 +273,7 @@ fun AuditDetailScreen(
         floatingActionButton = {
             if (!isLocked) {
                 FloatingActionButton(onClick = { showAddDialog = true }) {
-                    Icon(Icons.Default.Add, contentDescription = "Prüfpunkt hinzufügen")
+                    Icon(Icons.Default.Add, contentDescription = stringResource(R.string.detail_add_item))
                 }
             }
         }
@@ -206,10 +295,14 @@ fun AuditDetailScreen(
                         modifier = Modifier.padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
+                        Icon(
+                            Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            "Abgeschlossen & gesperrt: Dieses Audit ist signiert und schreibgeschützt.",
+                            stringResource(R.string.detail_locked_banner),
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onTertiaryContainer
@@ -224,42 +317,101 @@ fun AuditDetailScreen(
                     .padding(vertical = 8.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column {
-                        Text("Compliance-Score", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            "${audit?.complianceScore ?: 100} % Erfüllung",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            audit?.companyName.orEmpty().ifBlank { "—" },
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        if (!audit?.locationAddress.isNullOrBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
                             Text(
-                                audit?.locationAddress.orEmpty(),
+                                stringResource(R.string.detail_score_title),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                stringResource(R.string.detail_score_suffix, audit?.complianceScore ?: 100),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                audit?.companyName.orEmpty().ifBlank { "—" },
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (!audit?.locationAddress.isNullOrBlank()) {
+                                Text(
+                                    audit?.locationAddress.orEmpty(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    if (items.isNotEmpty()) {
+                        val progressFraction = checkedCount.toFloat() / items.size.toFloat()
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = stringResource(R.string.detail_progress_label, checkedCount, items.size),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("checklist_progress_label")
+                            )
+                            LinearProgressIndicator(
+                                progress = { progressFraction },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
                             )
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
-            Text("Prüfpunkte & Checkliste (${items.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                stringResource(R.string.detail_checklist_header, items.size),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+
+            if (items.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedFilter == ChecklistFilter.ALL,
+                        onClick = { selectedFilter = ChecklistFilter.ALL },
+                        label = { Text(stringResource(R.string.detail_filter_all, items.size)) },
+                        modifier = Modifier.testTag("checklist_filter_all")
+                    )
+                    FilterChip(
+                        selected = selectedFilter == ChecklistFilter.PENDING,
+                        onClick = { selectedFilter = ChecklistFilter.PENDING },
+                        label = { Text(stringResource(R.string.detail_filter_pending, pendingCount)) },
+                        modifier = Modifier.testTag("checklist_filter_pending")
+                    )
+                    FilterChip(
+                        selected = selectedFilter == ChecklistFilter.FAILED,
+                        onClick = { selectedFilter = ChecklistFilter.FAILED },
+                        label = { Text(stringResource(R.string.detail_filter_failed, failedCount)) },
+                        modifier = Modifier.testTag("checklist_filter_failed")
+                    )
+                }
+            } else {
+                Spacer(modifier = Modifier.height(8.dp))
+            }
 
             if (items.isEmpty()) {
                 Box(
@@ -268,7 +420,16 @@ fun AuditDetailScreen(
                         .weight(1f),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("Keine Checklistenpunkte vorhanden.", color = MaterialTheme.colorScheme.outline)
+                    Text(stringResource(R.string.detail_empty_items), color = MaterialTheme.colorScheme.outline)
+                }
+            } else if (filteredItems.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(stringResource(R.string.detail_empty_filtered), color = MaterialTheme.colorScheme.outline)
                 }
             } else {
                 LazyColumn(
@@ -278,16 +439,38 @@ fun AuditDetailScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 16.dp)
                 ) {
-                    items(items, key = { it.id }) { item ->
+                    items(filteredItems, key = { it.id }) { item ->
                         ChecklistItemCard(
                             item = item,
                             isLocked = isLocked,
                             onUpdateStatus = onUpdateStatus,
-                            onDeleteItem = onDeleteItem
+                            onDeleteItem = onDeleteItem,
+                            onOpenPhotoPreview = { previewPhotoItem = it }
                         )
                     }
                 }
             }
+        }
+    }
+
+    previewPhotoItem?.let { item ->
+        if (item.photoUri.isNotBlank()) {
+            PhotoPreviewDialog(
+                photoUri = item.photoUri,
+                title = item.question,
+                canRemove = !isLocked,
+                onRemove = {
+                    val updated = item.copy(photoUri = "")
+                    onUpdateStatus(updated, updated.status, updated.notes)
+                    previewPhotoItem = null
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.photo_removed_toast),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                onDismiss = { previewPhotoItem = null }
+            )
         }
     }
 
@@ -304,18 +487,18 @@ fun AuditDetailScreen(
     if (showSaveTemplateDialog && audit != null) {
         AlertDialog(
             onDismissRequest = { showSaveTemplateDialog = false },
-            title = { Text("Als Vorlage speichern") },
+            title = { Text(stringResource(R.string.detail_save_as_template)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Speichert die ${items.size} Prüfpunkte dieser Checkliste für zukünftige Audits.",
+                        stringResource(R.string.detail_template_dialog_hint, items.size),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     OutlinedTextField(
                         value = templateName,
                         onValueChange = { templateName = it.take(60) },
-                        label = { Text("Vorlagenname") },
+                        label = { Text(stringResource(R.string.detail_template_name_label)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -326,18 +509,22 @@ fun AuditDetailScreen(
                     onClick = {
                         if (templateName.isNotBlank()) {
                             onSaveTemplate(templateName, audit.category, items)
-                            Toast.makeText(context, "Vorlage gespeichert", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.detail_template_saved),
+                                Toast.LENGTH_SHORT
+                            ).show()
                             showSaveTemplateDialog = false
                         }
                     },
                     enabled = templateName.isNotBlank()
                 ) {
-                    Text("Speichern")
+                    Text(stringResource(R.string.action_save))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showSaveTemplateDialog = false }) {
-                    Text("Abbrechen")
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         )
@@ -349,7 +536,8 @@ fun ChecklistItemCard(
     item: ChecklistItemEntity,
     isLocked: Boolean,
     onUpdateStatus: (ChecklistItemEntity, String, String) -> Unit,
-    onDeleteItem: (ChecklistItemEntity) -> Unit = {}
+    onDeleteItem: (ChecklistItemEntity) -> Unit = {},
+    onOpenPhotoPreview: (ChecklistItemEntity) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -378,7 +566,11 @@ fun ChecklistItemCard(
                 val updatedNotes = if (item.notes.isBlank()) spoken else "${item.notes} $spoken"
                 notesText = updatedNotes
                 onUpdateStatus(item, item.status, updatedNotes)
-                Toast.makeText(context, "Sprachnotiz gespeichert", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.detail_speech_saved),
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         }
     }
@@ -394,16 +586,24 @@ fun ChecklistItemCard(
                 if (storedUri != null) {
                     val updated = item.copy(photoUri = storedUri)
                     onUpdateStatus(updated, updated.status, updated.notes)
-                    Toast.makeText(context, "Beweisfoto gespeichert", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.detail_photo_saved),
+                        Toast.LENGTH_SHORT
+                    ).show()
                 } else {
-                    Toast.makeText(context, "Foto konnte nicht gespeichert werden", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.detail_photo_save_error),
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             }
         }
     }
 
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingCameraFile by remember { mutableStateOf<java.io.File?>(null) }
+    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
 
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
@@ -420,9 +620,17 @@ fun ChecklistItemCard(
                 if (storedUri != null) {
                     val updated = item.copy(photoUri = storedUri)
                     onUpdateStatus(updated, updated.status, updated.notes)
-                    Toast.makeText(context, "Kamerafoto gespeichert", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.detail_camera_saved),
+                        Toast.LENGTH_SHORT
+                    ).show()
                 } else {
-                    Toast.makeText(context, "Foto konnte nicht gespeichert werden", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.detail_photo_save_error),
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             }
         } else {
@@ -439,7 +647,11 @@ fun ChecklistItemCard(
             pendingCameraUri = uri
             takePictureLauncher.launch(uri)
         } catch (_: Exception) {
-            Toast.makeText(context, "Kamera konnte nicht gestartet werden", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                context,
+                context.getString(R.string.detail_camera_start_error),
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
@@ -449,7 +661,11 @@ fun ChecklistItemCard(
         if (granted) {
             launchCameraCapture()
         } else {
-            Toast.makeText(context, "Kameraberechtigung wird für Direktaufnahmen benötigt", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                context,
+                context.getString(R.string.detail_camera_permission_needed),
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
@@ -512,7 +728,7 @@ fun ChecklistItemCard(
             if (item.notes.isNotBlank()) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Notiz: ${item.notes}",
+                    text = stringResource(R.string.detail_note_prefix, item.notes),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -521,7 +737,11 @@ fun ChecklistItemCard(
             if (item.status == "Failed") {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Behebungsfrist: ${item.deadlineDays} Tage  •  Schweregrad: ${ComplianceLabels.severityLabel(item.severity)}",
+                    text = stringResource(
+                        R.string.detail_deadline_severity,
+                        item.deadlineDays,
+                        ComplianceLabels.severityLabel(item.severity)
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Bold,
                     color = StatusFailed
@@ -532,11 +752,14 @@ fun ChecklistItemCard(
                 Spacer(modifier = Modifier.height(8.dp))
                 Image(
                     painter = rememberAsyncImagePainter(model = Uri.parse(item.photoUri)),
-                    contentDescription = "Beweisfoto",
+                    contentDescription = stringResource(R.string.photo_evidence_desc),
+                    contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(140.dp)
                         .clip(RoundedCornerShape(8.dp))
+                        .clickable { onOpenPhotoPreview(item) }
+                        .testTag("checklist_item_photo_${item.id}")
                 )
             }
 
@@ -555,17 +778,17 @@ fun ChecklistItemCard(
                         FilterChip(
                             selected = item.status == "Passed",
                             onClick = { onUpdateStatus(item, "Passed", item.notes) },
-                            label = { Text("OK") }
+                            label = { Text(stringResource(R.string.detail_chip_ok)) }
                         )
                         FilterChip(
                             selected = item.status == "Failed",
                             onClick = { onUpdateStatus(item, "Failed", item.notes) },
-                            label = { Text("Mangel") }
+                            label = { Text(stringResource(R.string.detail_chip_failed)) }
                         )
                         FilterChip(
                             selected = item.status == "N/A",
                             onClick = { onUpdateStatus(item, "N/A", item.notes) },
-                            label = { Text("N/V") }
+                            label = { Text(stringResource(R.string.detail_chip_na)) }
                         )
                     }
 
@@ -588,7 +811,7 @@ fun ChecklistItemCard(
                             }) {
                                 Icon(
                                     Icons.Default.AddAPhoto,
-                                    contentDescription = "Foto mit Kamera aufnehmen",
+                                    contentDescription = stringResource(R.string.detail_btn_camera),
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
@@ -599,36 +822,35 @@ fun ChecklistItemCard(
                             }) {
                                 Icon(
                                     Icons.Default.PhotoLibrary,
-                                    contentDescription = "Foto aus Galerie wählen",
+                                    contentDescription = stringResource(R.string.detail_btn_gallery),
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
                             IconButton(onClick = {
                                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "de-DE")
-                                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Notiz direkt einsprechen…")
+                                    putExtra(RecognizerIntent.EXTRA_PROMPT, context.getString(R.string.detail_quick_dictate_prompt))
                                 }
                                 try {
                                     quickDictateLauncher.launch(intent)
                                 } catch (_: Exception) {
                                     Toast.makeText(
                                         context,
-                                        "Spracherkennung wird auf diesem Gerät nicht unterstützt",
+                                        context.getString(R.string.detail_speech_unsupported),
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 }
                             }) {
                                 Icon(
                                     Icons.Default.Mic,
-                                    contentDescription = "Notiz direkt diktieren",
+                                    contentDescription = stringResource(R.string.detail_btn_dictate),
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
                             IconButton(onClick = { showDeleteConfirm = true }) {
                                 Icon(
                                     Icons.Default.Delete,
-                                    contentDescription = "Prüfpunkt löschen",
+                                    contentDescription = stringResource(R.string.detail_btn_delete_item),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -638,7 +860,7 @@ fun ChecklistItemCard(
                             notesText = item.notes
                             showEditNotes = true
                         }) {
-                            Text("Notiz")
+                            Text(stringResource(R.string.detail_btn_note))
                         }
                     }
                 }
@@ -649,8 +871,8 @@ fun ChecklistItemCard(
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Prüfpunkt löschen?") },
-            text = { Text("Möchten Sie diesen Prüfpunkt wirklich aus der Checkliste entfernen?") },
+            title = { Text(stringResource(R.string.detail_delete_item_title)) },
+            text = { Text(stringResource(R.string.detail_delete_item_body)) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -659,12 +881,12 @@ fun ChecklistItemCard(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 ) {
-                    Text("Löschen")
+                    Text(stringResource(R.string.action_delete))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text("Abbrechen")
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         )
@@ -676,13 +898,13 @@ fun ChecklistItemCard(
                 notesText = item.notes
                 showEditNotes = false
             },
-            title = { Text("Prüfnotiz & Sprachdiktat") },
+            title = { Text(stringResource(R.string.detail_note_dialog_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
                         value = notesText,
                         onValueChange = { notesText = it },
-                        label = { Text("Notizen / Mängelbeschreibung") },
+                        label = { Text(stringResource(R.string.detail_note_dialog_label)) },
                         modifier = Modifier.fillMaxWidth(),
                         minLines = 3
                     )
@@ -690,24 +912,25 @@ fun ChecklistItemCard(
                         onClick = {
                             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "de-DE")
-                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Sprechen Sie Ihre Notiz ein…")
+                                putExtra(RecognizerIntent.EXTRA_PROMPT, context.getString(R.string.detail_note_dictate_prompt))
                             }
                             try {
                                 speechLauncher.launch(intent)
                             } catch (_: Exception) {
                                 Toast.makeText(
                                     context,
-                                    "Spracherkennung wird auf diesem Gerät nicht unterstützt",
+                                    context.getString(R.string.detail_speech_unsupported),
                                     Toast.LENGTH_SHORT
                                 ).show()
                             }
                         },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Default.Mic, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Sprachnotiz einsprechen")
+                        Text(stringResource(R.string.detail_note_dictate_btn))
                     }
                 }
             },
@@ -716,7 +939,7 @@ fun ChecklistItemCard(
                     onUpdateStatus(item, item.status, notesText)
                     showEditNotes = false
                 }) {
-                    Text("Speichern")
+                    Text(stringResource(R.string.action_save))
                 }
             },
             dismissButton = {
@@ -724,7 +947,7 @@ fun ChecklistItemCard(
                     notesText = item.notes
                     showEditNotes = false
                 }) {
-                    Text("Abbrechen")
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         )
@@ -737,8 +960,9 @@ fun AddChecklistItemDialog(
     onAdd: (question: String, category: String, severity: String) -> Unit
 ) {
     val context = LocalContext.current
+    val defaultCategory = stringResource(R.string.detail_add_category_default)
     var question by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf("Allgemein") }
+    var category by remember { mutableStateOf(defaultCategory) }
     var severity by remember { mutableStateOf("Medium") }
 
     val questionSpeechLauncher = rememberLauncherForActivityResult(
@@ -755,31 +979,33 @@ fun AddChecklistItemDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Neuen Prüfpunkt hinzufügen") },
+        title = { Text(stringResource(R.string.detail_add_dialog_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = question,
                     onValueChange = { question = it },
-                    label = { Text("Frage / Anforderung") },
+                    label = { Text(stringResource(R.string.detail_add_question_label)) },
                     trailingIcon = {
                         IconButton(onClick = {
                             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "de-DE")
-                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Prüffrage einsprechen…")
+                                putExtra(RecognizerIntent.EXTRA_PROMPT, context.getString(R.string.detail_add_question_prompt))
                             }
                             try {
                                 questionSpeechLauncher.launch(intent)
                             } catch (_: Exception) {
                                 Toast.makeText(
                                     context,
-                                    "Spracherkennung wird auf diesem Gerät nicht unterstützt",
+                                    context.getString(R.string.detail_speech_unsupported),
                                     Toast.LENGTH_SHORT
                                 ).show()
                             }
                         }) {
-                            Icon(Icons.Default.Mic, contentDescription = "Prüffrage diktieren")
+                            Icon(
+                                Icons.Default.Mic,
+                                contentDescription = stringResource(R.string.detail_add_question_dictate)
+                            )
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
@@ -787,7 +1013,7 @@ fun AddChecklistItemDialog(
                 OutlinedTextField(
                     value = category,
                     onValueChange = { category = it },
-                    label = { Text("Kategorie") },
+                    label = { Text(stringResource(R.string.detail_add_category_label)) },
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -810,12 +1036,12 @@ fun AddChecklistItemDialog(
                 },
                 enabled = question.isNotBlank()
             ) {
-                Text("Hinzufügen")
+                Text(stringResource(R.string.action_add))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Abbrechen")
+                Text(stringResource(R.string.action_cancel))
             }
         }
     )

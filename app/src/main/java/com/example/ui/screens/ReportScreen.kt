@@ -22,8 +22,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.AuditEntity
 import com.example.data.BrandingConfig
 import com.example.data.ChecklistItemEntity
@@ -140,10 +142,13 @@ fun ReportScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Bericht & PDF-Export", fontWeight = FontWeight.Bold) },
+                title = { Text(stringResource(R.string.report_title), fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back)
+                        )
                     }
                 },
                 actions = {
@@ -152,13 +157,13 @@ fun ReportScreen(
                             onClick = { exportPdf(shouldPrint = true) },
                             enabled = !isExportingPdf
                         ) {
-                            Icon(Icons.Default.Print, contentDescription = "Drucken / Als PDF speichern")
+                            Icon(Icons.Default.Print, contentDescription = stringResource(R.string.report_print_pdf))
                         }
                         IconButton(
                             onClick = { exportPdf(shouldPrint = false) },
                             enabled = !isExportingPdf
                         ) {
-                            Icon(Icons.Default.PictureAsPdf, contentDescription = "PDF teilen")
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = stringResource(R.string.report_share_pdf))
                         }
                         IconButton(onClick = {
                             val sendIntent = Intent().apply {
@@ -177,15 +182,17 @@ fun ReportScreen(
                                 type = "text/plain"
                             }
                             try {
-                                context.startActivity(Intent.createChooser(sendIntent, "Textbericht teilen"))
+                                context.startActivity(
+                                    Intent.createChooser(sendIntent, context.getString(R.string.report_share_text))
+                                )
                             } catch (_: Exception) {
                                 Toast.makeText(context, "Bericht konnte nicht geteilt werden", Toast.LENGTH_SHORT).show()
                             }
                         }) {
-                            Icon(Icons.Default.Share, contentDescription = "Text teilen")
+                            Icon(Icons.Default.Share, contentDescription = stringResource(R.string.report_share_text))
                         }
                         IconButton(onClick = { showJsonDialog = true }) {
-                            Icon(Icons.Default.Code, contentDescription = "JSON-Export")
+                            Icon(Icons.Default.Code, contentDescription = stringResource(R.string.report_json_export))
                         }
                     }
                 }
@@ -231,26 +238,38 @@ fun ReportScreen(
                                 ) {
                                     Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(12.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Gesperrt", style = MaterialTheme.typography.labelSmall)
+                                    Text(stringResource(R.string.detail_locked_icon), style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }
                     }
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text("Kategorie: ${ComplianceLabels.categoryLabel(audit?.category.orEmpty())}", style = MaterialTheme.typography.bodyMedium)
-                    Text("Status: ${ComplianceLabels.auditStatusLabel(audit?.status.orEmpty())}", style = MaterialTheme.typography.bodyMedium)
-                    Text("Unternehmen: ${audit?.companyName.orEmpty()}", style = MaterialTheme.typography.bodyMedium)
-                    Text("Prüfer: ${audit?.inspectorName.orEmpty()}", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        stringResource(R.string.report_category_line, ComplianceLabels.categoryLabel(audit?.category.orEmpty())),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        stringResource(R.string.report_status_line, ComplianceLabels.auditStatusLabel(audit?.status.orEmpty())),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        stringResource(R.string.report_company_line, audit?.companyName.orEmpty()),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        stringResource(R.string.report_inspector_line, audit?.inspectorName.orEmpty()),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
                     if (!audit?.locationAddress.isNullOrBlank()) {
                         Text(
-                            "Standort: ${audit?.locationAddress.orEmpty()}",
+                            stringResource(R.string.report_location_line, audit?.locationAddress.orEmpty()),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        "Compliance-Score: ${audit?.complianceScore ?: 100} %",
+                        stringResource(R.string.report_score_line, audit?.complianceScore ?: 100),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold
@@ -267,7 +286,11 @@ fun ReportScreen(
                         onClick = {
                             isEditingSummary = false
                             onGenerateReport()
-                            Toast.makeText(context, "Zusammenfassung lokal erstellt", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.report_generated_toast),
+                                Toast.LENGTH_SHORT
+                            ).show()
                         },
                         modifier = Modifier
                             .weight(1f)
@@ -277,7 +300,11 @@ fun ReportScreen(
                         Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            if (executiveReport.isBlank()) "Zusammenfassung erstellen" else "Neu erstellen",
+                            if (executiveReport.isBlank()) {
+                                stringResource(R.string.report_generate_summary)
+                            } else {
+                                stringResource(R.string.report_regenerate_summary)
+                            },
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -292,7 +319,13 @@ fun ReportScreen(
                     ) {
                         Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (isEditingSummary) "Abbrechen" else "Bearbeiten")
+                        Text(
+                            if (isEditingSummary) {
+                                stringResource(R.string.action_cancel)
+                            } else {
+                                stringResource(R.string.report_edit)
+                            }
+                        )
                     }
                 }
             }
@@ -304,14 +337,14 @@ fun ReportScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            "Prüfbericht bearbeiten",
+                            stringResource(R.string.report_edit_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                         OutlinedTextField(
                             value = editableSummary,
                             onValueChange = { editableSummary = it },
-                            label = { Text("Zusammenfassender Prüfbericht") },
+                            label = { Text(stringResource(R.string.report_summary_title)) },
                             modifier = Modifier.fillMaxWidth(),
                             minLines = 6
                         )
@@ -319,7 +352,11 @@ fun ReportScreen(
                             onClick = {
                                 onSaveExecutiveReport(editableSummary.trim())
                                 isEditingSummary = false
-                                Toast.makeText(context, "Bericht gespeichert", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.report_saved_toast),
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -328,14 +365,18 @@ fun ReportScreen(
                         ) {
                             Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Zusammenfassung speichern")
+                            Text(stringResource(R.string.report_save_summary))
                         }
                     }
                 }
             } else if (executiveReport.isNotBlank()) {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(20.dp)) {
-                        Text("Zusammenfassender Prüfbericht", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            stringResource(R.string.report_summary_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(executiveReport, style = MaterialTheme.typography.bodyMedium)
                     }
@@ -346,7 +387,7 @@ fun ReportScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
                 ) {
                     Text(
-                        "Es wurde noch keine Zusammenfassung gespeichert. Erstellen Sie oben automatisch eine strukturierte Zusammenfassung aus den Prüfpunkten oder verfassen Sie einen eigenen Text.",
+                        stringResource(R.string.report_empty_summary),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp)
@@ -357,16 +398,20 @@ fun ReportScreen(
             // Digital Signatures
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Digitale Unterschriften & Abschluss", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        stringResource(R.string.report_signatures_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
 
                     if (isLocked && audit != null) {
                         SignaturePreview(
-                            title = "Unterschrift Prüfer (${audit.inspectorName})",
+                            title = stringResource(R.string.report_inspector_sig, audit.inspectorName),
                             encodedSignature = audit.inspectorSignature
                         )
                         HorizontalDivider()
                         SignaturePreview(
-                            title = "Unterschrift Objekt- / Geschäftsführung",
+                            title = stringResource(R.string.report_manager_sig),
                             encodedSignature = audit.managerSignature
                         )
                         Surface(
@@ -379,7 +424,7 @@ fun ReportScreen(
                                     Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        "Abgeschlossen & gesperrt (Schreibschutz aktiv)",
+                                        stringResource(R.string.report_locked_readonly),
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
@@ -387,7 +432,7 @@ fun ReportScreen(
                                 }
                                 if (audit.signedAt > 0L) {
                                     Text(
-                                        "Signiert am: ${dateFormat.format(Date(audit.signedAt))}",
+                                        stringResource(R.string.report_signed_at, dateFormat.format(Date(audit.signedAt))),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
@@ -403,7 +448,7 @@ fun ReportScreen(
                         }
                     } else {
                         SignaturePad(
-                            title = "Unterschrift Prüfer (${audit?.inspectorName.orEmpty()})",
+                            title = stringResource(R.string.report_inspector_sig, audit?.inspectorName.orEmpty()),
                             onSignatureCaptured = { signature ->
                                 inspectorSignature = signature.encode()
                                 inspectorSigned = inspectorSignature.isNotEmpty()
@@ -417,7 +462,7 @@ fun ReportScreen(
                         HorizontalDivider()
 
                         SignaturePad(
-                            title = "Unterschrift Objekt- / Geschäftsführung",
+                            title = stringResource(R.string.report_manager_sig),
                             onSignatureCaptured = { signature ->
                                 managerSignature = signature.encode()
                                 managerSigned = managerSignature.isNotEmpty()
@@ -435,7 +480,7 @@ fun ReportScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    "Beide Unterschriften erfasst. Das Audit kann jetzt abgeschlossen werden.",
+                                    stringResource(R.string.report_ready_to_lock),
                                     modifier = Modifier.padding(12.dp),
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Bold,
@@ -456,7 +501,7 @@ fun ReportScreen(
                         ) {
                             Icon(Icons.Default.Lock, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Audit abschließen & sperren")
+                            Text(stringResource(R.string.report_lock_button))
                         }
                     }
                 }
@@ -470,7 +515,7 @@ fun ReportScreen(
         }
         AlertDialog(
             onDismissRequest = { showJsonDialog = false },
-            title = { Text("Audit-Export (JSON)") },
+            title = { Text(stringResource(R.string.report_json_dialog_title)) },
             text = {
                 OutlinedTextField(
                     value = jsonExport,
@@ -489,18 +534,20 @@ fun ReportScreen(
                         type = "application/json"
                     }
                     try {
-                        context.startActivity(Intent.createChooser(shareIntent, "JSON teilen"))
+                        context.startActivity(
+                            Intent.createChooser(shareIntent, context.getString(R.string.report_json_share))
+                        )
                     } catch (_: Exception) {
                         Toast.makeText(context, "JSON konnte nicht geteilt werden", Toast.LENGTH_SHORT).show()
                     }
                     showJsonDialog = false
                 }) {
-                    Text("JSON teilen")
+                    Text(stringResource(R.string.report_json_share))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showJsonDialog = false }) {
-                    Text("Schließen")
+                    Text(stringResource(R.string.action_close))
                 }
             }
         )

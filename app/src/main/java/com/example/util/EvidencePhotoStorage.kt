@@ -38,6 +38,35 @@ object EvidencePhotoStorage {
         }
     }
 
+    fun deletePhotoIfOwned(context: Context, photoUri: String): Boolean {
+        val file = resolveLocalFile(photoUri) ?: return false
+        val evidenceDir = File(context.filesDir, "evidence")
+        val canonicalEvidence = runCatching { evidenceDir.canonicalFile }.getOrNull() ?: return false
+        val canonicalTarget = runCatching { file.canonicalFile }.getOrNull() ?: return false
+        if (canonicalTarget.parentFile != canonicalEvidence) return false
+        return runCatching { canonicalTarget.delete() }.getOrDefault(false)
+    }
+
+    fun cleanupUnreferencedPhotos(context: Context, referencedUris: Set<String>): Int {
+        val evidenceDir = File(context.filesDir, "evidence")
+        if (!evidenceDir.exists()) return 0
+        val referencedPaths = referencedUris.mapNotNull { uri ->
+            resolveLocalFile(uri)?.let { runCatching { it.canonicalPath }.getOrNull() }
+        }.toSet()
+        var deletedCount = 0
+        evidenceDir.listFiles()?.forEach { file ->
+            if (file.isFile) {
+                val canonical = runCatching { file.canonicalPath }.getOrNull()
+                if (canonical != null && !referencedPaths.contains(canonical)) {
+                    if (runCatching { file.delete() }.getOrDefault(false)) {
+                        deletedCount++
+                    }
+                }
+            }
+        }
+        return deletedCount
+    }
+
     fun loadScaledBitmap(context: Context, photoUri: String, maxDimensionPx: Int = 360): Bitmap? {
         if (photoUri.isBlank()) return null
         return try {

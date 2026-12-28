@@ -5,7 +5,7 @@ Vielen Dank für dein Interesse an ComplianceGuard.
 ## Voraussetzungen
 
 - Android Studio
-- JDK 17 oder höher
+- JDK 21
 - Android SDK API 37
 - Keine API-Schlüssel oder Cloud-Konten erforderlich (100 % lokaler FOSS-Build)
 

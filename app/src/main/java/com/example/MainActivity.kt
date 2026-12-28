@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -186,19 +187,19 @@ class MainActivity : FragmentActivity() {
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Lock,
-                                        contentDescription = "App gesperrt",
+                                        contentDescription = stringResource(R.string.lock_screen_title),
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(40.dp)
                                     )
                                     Text(
-                                        text = "ComplianceGuard ist gesperrt",
+                                        text = stringResource(R.string.lock_screen_title),
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                         textAlign = TextAlign.Center
                                     )
                                     Text(
                                         text = errorMessage.ifBlank {
-                                            "Bitte entsperren Sie die App mit Fingerabdruck, Face Unlock oder Geräte-PIN."
+                                            stringResource(R.string.lock_screen_hint)
                                         },
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -212,7 +213,7 @@ class MainActivity : FragmentActivity() {
                                             .heightIn(min = 48.dp)
                                             .testTag("unlock_app_button")
                                     ) {
-                                        Text("Entsperren")
+                                        Text(stringResource(R.string.lock_screen_btn))
                                     }
                                 }
                             }

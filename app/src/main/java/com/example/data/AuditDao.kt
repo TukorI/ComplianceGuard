@@ -68,6 +68,9 @@ interface AuditDao {
     @Query("UPDATE checklist_items SET status = :status, notes = :notes, photoUri = :photoUri WHERE id = :itemId AND auditId IN (SELECT id FROM audits WHERE status != 'Abgeschlossen')")
     suspend fun updateItemIfUnlocked(itemId: Long, status: String, notes: String, photoUri: String): Int
 
+    @Query("SELECT photoUri FROM checklist_items WHERE photoUri != ''")
+    suspend fun getAllReferencedPhotoUris(): List<String>
+
     @Delete
     suspend fun deleteItem(item: ChecklistItemEntity)
 }

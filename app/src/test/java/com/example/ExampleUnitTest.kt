@@ -9,8 +9,11 @@ import com.example.monetization.OpenPreviewEntitlementProvider
 import com.example.monetization.PlanCatalog
 import com.example.monetization.PlanTier
 import com.example.data.ChecklistItemEntity
+import com.example.ui.screens.ChecklistFilter
 import com.example.ui.screens.buildSortedDefects
+import com.example.ui.screens.escapeCsv
 import com.example.ui.screens.extractSuggestions
+import com.example.ui.screens.filterChecklistItems
 import com.example.util.AppLockHelper
 import com.example.util.ComplianceLabels
 import com.example.util.DeadlineReminderHelper
@@ -288,5 +291,18 @@ class ExampleUnitTest {
       emptyList<String>(),
       extractSuggestions(history, query = "Bistro Nord")
     )
+  }
+
+  @Test
+  fun filter_checklist_items_filters_by_all_pending_and_failed() {
+    val items = listOf(
+      ChecklistItemEntity(id = 1L, auditId = 1L, question = "OK", category = "A", status = "Passed"),
+      ChecklistItemEntity(id = 2L, auditId = 1L, question = "Offen", category = "A", status = "Pending"),
+      ChecklistItemEntity(id = 3L, auditId = 1L, question = "Mangel", category = "A", status = "Failed"),
+      ChecklistItemEntity(id = 4L, auditId = 1L, question = "NV", category = "A", status = "N/A")
+    )
+    assertEquals(4, filterChecklistItems(items, ChecklistFilter.ALL).size)
+    assertEquals(listOf(2L), filterChecklistItems(items, ChecklistFilter.PENDING).map { it.id })
+    assertEquals(listOf(3L), filterChecklistItems(items, ChecklistFilter.FAILED).map { it.id })
   }
 }

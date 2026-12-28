@@ -39,7 +39,7 @@ ComplianceGuard ist eine rein lokale Open-Source-Android-App (ohne Firebase, ohn
 ## Voraussetzungen
 
 - Android Studio
-- JDK 17 oder höher
+- JDK 21
 - Android SDK mit API 37
 
 ## Einrichtung

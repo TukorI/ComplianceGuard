@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Refresh
@@ -46,10 +47,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.R
 import com.example.util.ComplianceLabels
 import com.example.util.EvidencePhotoStorage
 import java.io.File
@@ -210,7 +213,11 @@ fun AiScanScreen(
             pendingCameraUri = uri
             takePictureLauncher.launch(uri)
         } catch (_: Exception) {
-            Toast.makeText(context, "Kamera konnte nicht gestartet werden", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                context,
+                context.getString(R.string.detail_camera_start_error),
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
@@ -220,17 +227,24 @@ fun AiScanScreen(
         if (granted) {
             launchCamera()
         } else {
-            Toast.makeText(context, "Kameraberechtigung wird für Direktaufnahmen benötigt", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                context,
+                context.getString(R.string.detail_camera_permission_needed),
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Foto-Markierung & Mangel", fontWeight = FontWeight.Bold) },
+                title = { Text(stringResource(R.string.markup_title), fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back)
+                        )
                     }
                 }
             )
@@ -245,7 +259,7 @@ fun AiScanScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                "Nehmen Sie ein Foto auf oder wählen Sie ein Bild aus der Galerie. Markieren Sie auffällige Stellen rot direkt im Foto und speichern Sie den Befund lokal in der Checkliste.",
+                stringResource(R.string.markup_intro),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -273,7 +287,7 @@ fun AiScanScreen(
                 ) {
                     Icon(Icons.Default.AddAPhoto, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Kamera")
+                    Text(stringResource(R.string.markup_camera))
                 }
                 OutlinedButton(
                     onClick = {
@@ -288,7 +302,7 @@ fun AiScanScreen(
                 ) {
                     Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Galerie")
+                    Text(stringResource(R.string.markup_gallery))
                 }
             }
 
@@ -374,12 +388,12 @@ fun AiScanScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.AddAPhoto,
-                                contentDescription = "Foto auswählen",
+                                contentDescription = stringResource(R.string.markup_select_prompt),
                                 modifier = Modifier.size(48.dp),
                                 tint = MaterialTheme.colorScheme.primary
                             )
                             Spacer(modifier = Modifier.height(8.dp))
-                            Text("Foto aufnehmen oder aus Galerie wählen", fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(R.string.markup_select_prompt), fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -394,27 +408,50 @@ fun AiScanScreen(
             }
 
             if (originalBitmap != null) {
-                OutlinedButton(
-                    onClick = {
-                        strokes = emptyList()
-                        currentStroke = emptyList()
-                    },
-                    enabled = strokes.isNotEmpty(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Markierungen löschen")
+                    OutlinedButton(
+                        onClick = {
+                            if (strokes.isNotEmpty()) {
+                                strokes = strokes.dropLast(1)
+                            }
+                            currentStroke = emptyList()
+                        },
+                        enabled = strokes.isNotEmpty(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("photo_markup_undo_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.markup_undo))
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            strokes = emptyList()
+                            currentStroke = emptyList()
+                        },
+                        enabled = strokes.isNotEmpty(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("photo_markup_clear_button")
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.markup_clear_all))
+                    }
                 }
             }
 
             OutlinedTextField(
                 value = findingTitle,
                 onValueChange = { findingTitle = it },
-                label = { Text("Befund / Mangelbezeichnung *") },
-                placeholder = { Text("z. B. Fehlende Absturzsicherung an Gerüst Ost") },
+                label = { Text(stringResource(R.string.markup_finding_title_label)) },
+                placeholder = { Text(stringResource(R.string.markup_finding_title_placeholder)) },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -424,12 +461,16 @@ fun AiScanScreen(
             OutlinedTextField(
                 value = findingNotes,
                 onValueChange = { findingNotes = it },
-                label = { Text("Beschreibung / Maßnahme (optional)") },
+                label = { Text(stringResource(R.string.markup_finding_notes_label)) },
                 modifier = Modifier.fillMaxWidth(),
                 minLines = 3
             )
 
-            Text("Schweregrad", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text(
+                stringResource(R.string.markup_severity),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("Low", "Medium", "High", "Critical").forEach { sev ->
                     FilterChip(
@@ -440,13 +481,17 @@ fun AiScanScreen(
                 }
             }
 
-            Text("Behebungsfrist", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text(
+                stringResource(R.string.markup_deadline),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(1, 3, 7, 14, 30).forEach { days ->
                     FilterChip(
                         selected = selectedDeadlineDays == days,
                         onClick = { selectedDeadlineDays = days },
-                        label = { Text("$days Tg.") }
+                        label = { Text(stringResource(R.string.markup_days_short, days)) }
                     )
                 }
             }
@@ -476,10 +521,18 @@ fun AiScanScreen(
                     ) { success ->
                         isSaving = false
                         if (success) {
-                            Toast.makeText(context, "Markiertes Foto als Mangel gespeichert", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.markup_save_success),
+                                Toast.LENGTH_SHORT
+                            ).show()
                             onBack()
                         } else {
-                            Toast.makeText(context, "Befund konnte nicht gespeichert werden", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.markup_save_error),
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     }
                 },
@@ -499,7 +552,7 @@ fun AiScanScreen(
                     Icon(Icons.Default.Save, contentDescription = null)
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Als Mangel in Checkliste speichern", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.markup_save_finding), fontWeight = FontWeight.Bold)
             }
         }
     }

@@ -37,11 +37,13 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.R
 import com.example.data.BrandingConfig
 import com.example.monetization.EntitlementProvider
 import com.example.util.AppLockAvailability
@@ -124,13 +126,16 @@ fun BusinessSettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Business & Einstellungen") },
+                title = { Text(stringResource(R.string.action_settings)) },
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
                         modifier = Modifier.testTag("business_back_button")
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back)
+                        )
                     }
                 }
             )
@@ -173,18 +178,18 @@ fun BusinessSettingsScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    "Biometrische App-Sperre",
+                                    stringResource(R.string.settings_biometric_title),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
                                     when (lockAvailability) {
                                         AppLockAvailability.AVAILABLE ->
-                                            "Optional: Schützt die App beim Start per Fingerabdruck, Gesichtserkennung oder Geräte-PIN."
+                                            stringResource(R.string.settings_biometric_available)
                                         AppLockAvailability.NOT_CONFIGURED ->
-                                            "Optional (aktuell keine Sperrmethode auf diesem Gerät eingerichtet)."
+                                            stringResource(R.string.settings_biometric_not_configured)
                                         AppLockAvailability.UNAVAILABLE ->
-                                            "Auf diesem Gerät nicht verfügbar – die App startet ohne Sperre."
+                                            stringResource(R.string.settings_biometric_unavailable)
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -217,7 +222,7 @@ fun BusinessSettingsScreen(
                         ) {
                             Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("App jetzt sperren (Sperre testen)")
+                            Text(stringResource(R.string.settings_biometric_lock_now))
                         }
                     }
                 }
@@ -252,12 +257,12 @@ fun BusinessSettingsScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    "Frist-Erinnerungen (lokal)",
+                                    stringResource(R.string.settings_reminders_title),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    "Optional: Informiert beim App-Start einmal täglich über überfällige oder in 3 Tagen fällige Mängel – ohne Cloud-Dienst.",
+                                    stringResource(R.string.settings_reminders_desc),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -296,7 +301,7 @@ fun BusinessSettingsScreen(
                         ) {
                             Icon(Icons.Default.Notifications, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Erinnerung jetzt prüfen")
+                            Text(stringResource(R.string.settings_reminders_test))
                         }
                     }
                 }
@@ -321,12 +326,12 @@ fun BusinessSettingsScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text(
-                                "Firmen-Branding (PDF-Export)",
+                                stringResource(R.string.settings_branding_title),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                "Erscheint automatisch in neuen PDF-Berichten.",
+                                stringResource(R.string.settings_branding_subtitle),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -336,7 +341,7 @@ fun BusinessSettingsScreen(
                     OutlinedTextField(
                         value = companyName,
                         onValueChange = { companyName = it.take(60) },
-                        label = { Text("Firmenname in der PDF-Kopfzeile") },
+                        label = { Text(stringResource(R.string.settings_branding_company_label)) },
                         placeholder = { Text("z. B. Mustermann Prüfservice GmbH") },
                         singleLine = true,
                         modifier = Modifier
@@ -347,7 +352,7 @@ fun BusinessSettingsScreen(
                     OutlinedTextField(
                         value = footerText,
                         onValueChange = { footerText = it.take(90) },
-                        label = { Text("Eigene PDF-Fußzeile (optional)") },
+                        label = { Text(stringResource(R.string.settings_branding_footer_label)) },
                         placeholder = { Text("z. B. Internes Dokument • info@firma.de") },
                         singleLine = true,
                         modifier = Modifier
@@ -375,7 +380,7 @@ fun BusinessSettingsScreen(
                             if (logoBitmap != null) {
                                 Image(
                                     bitmap = logoBitmap.asImageBitmap(),
-                                    contentDescription = "Gespeichertes Firmenlogo",
+                                    contentDescription = stringResource(R.string.settings_branding_title),
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -384,7 +389,7 @@ fun BusinessSettingsScreen(
                             } else {
                                 Icon(
                                     imageVector = Icons.Default.Image,
-                                    contentDescription = "Kein Firmenlogo ausgewählt",
+                                    contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -405,7 +410,13 @@ fun BusinessSettingsScreen(
                                     .heightIn(min = 48.dp)
                                     .testTag("branding_pick_logo_button")
                             ) {
-                                Text(if (logoBitmap != null) "Logo ändern" else "Firmenlogo wählen")
+                                Text(
+                                    if (logoBitmap != null) {
+                                        stringResource(R.string.settings_branding_change_logo)
+                                    } else {
+                                        stringResource(R.string.settings_branding_pick_logo)
+                                    }
+                                )
                             }
                             if (logoBitmap != null) {
                                 TextButton(
@@ -423,7 +434,7 @@ fun BusinessSettingsScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Logo entfernen")
+                                    Text(stringResource(R.string.settings_branding_remove_logo))
                                 }
                             }
                         }
@@ -441,7 +452,7 @@ fun BusinessSettingsScreen(
                     ) {
                         Icon(Icons.Default.Save, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Branding speichern")
+                        Text(stringResource(R.string.settings_branding_save))
                     }
                 }
             }
@@ -465,12 +476,12 @@ fun BusinessSettingsScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text(
-                                "Open Source & B2B-Anpassung",
+                                stringResource(R.string.settings_foss_title),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                "MIT-Lizenz • Alle Funktionen lokal ohne Bezahlschranke",
+                                stringResource(R.string.settings_foss_subtitle),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -483,7 +494,7 @@ fun BusinessSettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            "ComplianceGuard ist 100 % lokal, quelloffen (MIT) und frei von Tracking, Werbung oder In-App-Abos. Für Betriebe mit eigenen Pflicht-Checklisten oder White-Label-Branding kann eine Projektanfrage geteilt werden.",
+                            stringResource(R.string.settings_foss_body),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.padding(12.dp)
@@ -518,7 +529,7 @@ fun BusinessSettingsScreen(
                     ) {
                         Icon(Icons.Default.MailOutline, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Anfrage-Vorlage für Pilot / White-Label teilen")
+                        Text(stringResource(R.string.settings_foss_inquiry_btn))
                     }
                 }
             }
@@ -541,7 +552,7 @@ fun BusinessSettingsScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            "Rechtliches & Datenschutz (100 % lokal)",
+                            stringResource(R.string.settings_legal_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -584,12 +595,12 @@ fun BusinessSettingsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            "Projekt unterstützen",
+                            stringResource(R.string.settings_support_title),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            "Freiwillige Unterstützung via Buy Me a Coffee.",
+                            stringResource(R.string.settings_support_desc),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -615,11 +626,10 @@ fun BusinessSettingsScreen(
                             tint = MaterialTheme.colorScheme.tertiary
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Unterstützen")
+                        Text(stringResource(R.string.settings_support_btn))
                     }
                 }
             }
-
         }
     }
 }

@@ -170,7 +170,11 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteAudit(audit: AuditEntity) {
         viewModelScope.launch {
-            repository.deleteAuditWithItems(audit)
+            withContext(Dispatchers.IO) {
+                repository.deleteAuditWithItems(audit)
+                val referenced = repository.getAllReferencedPhotoUris()
+                EvidencePhotoStorage.cleanupUnreferencedPhotos(getApplication(), referenced)
+            }
         }
     }
 
@@ -505,7 +509,17 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val audit = repository.getAuditById(item.auditId)
             if (audit?.isLocked() == true) return@launch
+            val existingItems = repository.getItemsForAuditSync(item.auditId)
+            val previousPhotoUri = existingItems.firstOrNull { it.id == item.id }?.photoUri.orEmpty()
             repository.updateItemIfUnlocked(item.copy(status = newStatus, notes = newNotes))
+            if (previousPhotoUri.isNotBlank() && previousPhotoUri != item.photoUri) {
+                withContext(Dispatchers.IO) {
+                    val referenced = repository.getAllReferencedPhotoUris()
+                    if (!referenced.contains(previousPhotoUri)) {
+                        EvidencePhotoStorage.deletePhotoIfOwned(getApplication(), previousPhotoUri)
+                    }
+                }
+            }
             recalculateScore(item.auditId)
         }
     }
@@ -531,6 +545,14 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
             val auditId = item.auditId
             if (repository.getAuditById(auditId)?.isLocked() == true) return@launch
             repository.deleteItem(item)
+            if (item.photoUri.isNotBlank()) {
+                withContext(Dispatchers.IO) {
+                    val referenced = repository.getAllReferencedPhotoUris()
+                    if (!referenced.contains(item.photoUri)) {
+                        EvidencePhotoStorage.deletePhotoIfOwned(getApplication(), item.photoUri)
+                    }
+                }
+            }
             recalculateScore(auditId)
         }
     }

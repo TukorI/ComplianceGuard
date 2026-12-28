@@ -15,6 +15,7 @@ import com.example.ui.components.SignaturePoint
 import com.example.ui.components.SignatureStroke
 import com.example.ui.screens.buildAuditJsonExport
 import com.example.ui.screens.renderAnnotatedBitmap
+import com.example.ui.screens.writeCsvReportFile
 import android.net.Uri
 import com.example.data.ChecklistTemplateStore
 import com.example.util.AppLockHelper
@@ -430,11 +431,56 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun `evidence photo storage cleans up only unreferenced files inside evidence directory`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val evidenceDir = File(context.filesDir, "evidence").apply { mkdirs() }
+    evidenceDir.listFiles()?.forEach { it.delete() }
+
+    val keptFile = File(evidenceDir, "kept.jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+    val orphanFile = File(evidenceDir, "orphan.jpg").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+    val outsideFile = File(context.cacheDir, "outside.jpg").apply { writeBytes(byteArrayOf(7, 8, 9)) }
+
+    val deleted = EvidencePhotoStorage.cleanupUnreferencedPhotos(
+      context = context,
+      referencedUris = setOf(Uri.fromFile(keptFile).toString())
+    )
+    assertEquals(1, deleted)
+    assertTrue(keptFile.exists())
+    assertFalse(orphanFile.exists())
+
+    // Must refuse to delete files outside filesDir/evidence
+    assertFalse(EvidencePhotoStorage.deletePhotoIfOwned(context, Uri.fromFile(outsideFile).toString()))
+    assertTrue(outsideFile.exists())
+    assertTrue(EvidencePhotoStorage.deletePhotoIfOwned(context, Uri.fromFile(keptFile).toString()))
+    assertFalse(keptFile.exists())
+  }
+
+  @Test
+  fun `writeCsvReportFile creates utf8 bom file with escaped cells`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val audit = AuditEntity(id = 12L, title = "Bäckerei Süd", category = "HACCP", inspectorName = "Max", companyName = "GmbH")
+    val items = listOf(
+      ChecklistItemEntity(id = 1L, auditId = 12L, question = "=SUM(A1)", category = "Hygiene", status = "Failed", severity = "Critical", deadlineDays = 3, notes = "Kühlung defekt")
+    )
+
+    val csvFile = writeCsvReportFile(context, audit, items)
+    assertTrue(csvFile.exists() && csvFile.name.endsWith(".csv"))
+    val content = csvFile.readText(Charsets.UTF_8)
+    assertTrue(content.startsWith("\uFEFF"))
+    assertTrue(content.contains("\"'=SUM(A1)\""))
+    assertTrue(content.contains("Kühlung defekt"))
+  }
+
+  @Test
   @Config(sdk = [36], qualifiers = "en")
   fun `english string resources load when locale is english`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     assertEquals("Create New Audit", context.getString(R.string.new_audit_title))
     assertEquals("Analytics & Score Trend", context.getString(R.string.analytics_title))
     assertEquals("Unlock encrypted backup", context.getString(R.string.backup_decrypt_title))
+    assertEquals("Open Defects & Deadlines", context.getString(R.string.defects_title))
+    assertEquals("Undo", context.getString(R.string.markup_undo))
+    assertEquals("Report & PDF Export", context.getString(R.string.report_title))
+    assertEquals("Biometric App Lock", context.getString(R.string.settings_biometric_title))
   }
 }
