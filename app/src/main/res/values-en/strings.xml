@@ -16,31 +16,76 @@
     <string name="action_export_templates">Export</string>
     <string name="action_delete_template">Delete template</string>
 
+    <string name="file_dialog_error">Could not open file picker</string>
+    <string name="save_dialog_error">Could not open save dialog</string>
+    <string name="unknown_error">Unknown error</string>
+
+    <!-- Dashboard -->
     <string name="dashboard_hero_title">Structured On-Site Audits</string>
     <string name="dashboard_hero_subtitle">Checklists, photo markup, digital signatures, PDF reports, and encrypted ZIP backups — 100% local on your device.</string>
     <string name="dashboard_search_placeholder">Search audit, company, or inspector…</string>
     <string name="dashboard_empty_title">No audits created yet</string>
     <string name="dashboard_empty_filtered">No matching audits found</string>
     <string name="dashboard_start_first">Start first audit</string>
+    <string name="dashboard_stat_audits">Audits</string>
+    <string name="dashboard_stat_avg_score">Avg Score</string>
+    <string name="dashboard_stat_completed">Completed</string>
+    <string name="dashboard_open_defects_title">Review %1$d open defects</string>
+    <string name="dashboard_open_defects_subtitle">Sorted by due date</string>
+    <string name="dashboard_open_defects_action">View</string>
+    <string name="dashboard_filter_all">All</string>
+    <string name="dashboard_filter_open">Open</string>
+    <string name="dashboard_filter_completed">Completed</string>
+    <string name="dashboard_filter_with_defects">With Defects</string>
+    <string name="dashboard_section_count">Audits (%1$d)</string>
+    <string name="dashboard_delete_title">Delete audit?</string>
+    <string name="dashboard_delete_body">Permanently delete “%1$s” and all of its checklist items?</string>
+    <string name="dashboard_card_company_fallback">On-site inspection</string>
+    <string name="dashboard_card_inspector">Inspector: %1$s</string>
+    <string name="dashboard_card_inspector_fallback">—</string>
+    <string name="dashboard_card_score_unassessed">Open</string>
+    <string name="dashboard_card_follow_up">Follow-up</string>
+    <string name="dashboard_card_delete">Delete audit</string>
 
+    <!-- New Audit -->
     <string name="new_audit_title">Create New Audit</string>
     <string name="new_audit_subtitle">Choose an inspection category or custom template. Previous companies, inspectors, and sites are suggested automatically.</string>
     <string name="new_audit_name_label">Audit title (e.g. Main Street Branch)</string>
     <string name="new_audit_category_label">Inspection category</string>
     <string name="new_audit_template_label">Checklist template (optional)</string>
     <string name="new_audit_default_template">Default category checklist</string>
+    <string name="new_audit_templates_section">Template Library (JSON)</string>
     <string name="new_audit_company_label">Company / Site name</string>
     <string name="new_audit_inspector_label">Inspector name</string>
     <string name="new_audit_location_label">Location / Address (optional)</string>
     <string name="new_audit_submit">Start audit &amp; create checklist</string>
 
+    <!-- Analytics -->
     <string name="analytics_title">Analytics &amp; Score Trend</string>
     <string name="analytics_all_objects">All sites</string>
     <string name="analytics_trend_title">Compliance Score Trend</string>
-    <string name="analytics_trend_empty">At least 2 audits are required to plot a score trend.</string>
+    <string name="analytics_trend_empty">At least 2 assessed audits are required to plot a score trend.</string>
+    <string name="analytics_summary_counts">Audits: %1$d  •  Completed: %2$d</string>
+    <string name="analytics_avg_score">Average score: %1$s</string>
+    <string name="analytics_good_critical">Good (≥ 85 %%): %1$d  •  Critical (&lt; 60 %%): %2$d</string>
+    <string name="analytics_unassessed_count">Not assessed yet: %1$d</string>
 
+    <!-- Backup -->
+    <string name="backup_dialog_desc">This backup saves all audits, checklists, signatures, evidence photos, templates, and your company branding. Optionally protect it with AES-256 encryption (.cgbackup).</string>
     <string name="backup_password_label">Backup password (optional, AES-256)</string>
     <string name="backup_password_placeholder">Leave blank for standard ZIP archive</string>
+    <string name="backup_password_confirm_label">Confirm password</string>
+    <string name="backup_password_mismatch">Passwords do not match.</string>
+    <string name="backup_password_show">Show password</string>
+    <string name="backup_password_hide">Hide password</string>
+    <string name="backup_password_simple_label">Password</string>
+    <string name="backup_save_encrypted">Save encrypted backup (.cgbackup)</string>
+    <string name="backup_save_zip">Save ZIP backup (incl. photos)</string>
+    <string name="backup_restore_zip">Restore backup (ZIP / .cgbackup)</string>
+    <string name="backup_share_json">Share text data only as JSON</string>
+    <string name="backup_paste_json_label">Paste JSON directly (optional):</string>
+    <string name="backup_paste_json_placeholder">Paste JSON content here…</string>
+    <string name="backup_import_json_action">Import JSON</string>
     <string name="backup_decrypt_title">Unlock encrypted backup</string>
     <string name="backup_decrypt_hint">This backup file is protected with a password (AES-256-GCM).</string>
     <string name="backup_decrypt_action">Decrypt &amp; import</string>
@@ -53,11 +98,16 @@
     <string name="detail_csv_export">CSV export</string>
     <string name="detail_csv_share_title">Export CSV file</string>
     <string name="detail_csv_share_error">Could not share CSV file</string>
+    <string name="detail_csv_header">Question;Category;Status;Severity;Deadline;Note</string>
+    <string name="detail_csv_days">%1$d days</string>
     <string name="detail_report">Report</string>
     <string name="detail_photo_markup">Photo Markup</string>
     <string name="detail_add_item">Add checklist item</string>
+    <string name="detail_edit_item">Edit checklist item</string>
+    <string name="detail_edit_dialog_title">Edit Checklist Item</string>
     <string name="detail_score_title">Compliance Score</string>
     <string name="detail_score_suffix">%1$d %% compliance</string>
+    <string name="detail_score_unassessed">Not assessed yet</string>
     <string name="detail_checklist_header">Checklist Items (%1$d)</string>
     <string name="detail_progress_label">%1$d of %2$d checked</string>
     <string name="detail_filter_all">All (%1$d)</string>
@@ -73,6 +123,7 @@
     <string name="detail_chip_ok">Pass</string>
     <string name="detail_chip_failed">Defect</string>
     <string name="detail_chip_na">N/A</string>
+    <string name="detail_chip_reset">Open</string>
     <string name="detail_btn_camera">Take photo with camera</string>
     <string name="detail_btn_gallery">Pick photo from gallery</string>
     <string name="detail_btn_dictate">Dictate note</string>
@@ -122,6 +173,12 @@
     <string name="markup_save_finding">Save defect to checklist</string>
     <string name="markup_save_success">Annotated photo saved as defect</string>
     <string name="markup_save_error">Could not save finding</string>
+    <string name="markup_load_error">Could not load photo: %1$s</string>
+
+    <!-- Signature Canvas -->
+    <string name="signature_placeholder">Sign here with your finger</string>
+    <string name="signature_clear">Clear</string>
+    <string name="signature_empty">No signature recorded</string>
 
     <!-- Report Screen -->
     <string name="report_title">Report &amp; PDF Export</string>
@@ -135,6 +192,7 @@
     <string name="report_inspector_line">Inspector: %1$s</string>
     <string name="report_location_line">Location: %1$s</string>
     <string name="report_score_line">Compliance Score: %1$d %%</string>
+    <string name="report_score_unassessed_line">Compliance Score: — (open)</string>
     <string name="report_generate_summary">Generate summary</string>
     <string name="report_regenerate_summary">Regenerate</string>
     <string name="report_generated_toast">Summary generated locally</string>
@@ -151,8 +209,16 @@
     <string name="report_signed_at">Signed at: %1$s</string>
     <string name="report_ready_to_lock">Both signatures captured. You can now finalize and lock this audit.</string>
     <string name="report_lock_button">Finalize &amp; Lock Audit</string>
+    <string name="report_verify_integrity">Verify integrity</string>
+    <string name="report_integrity_ok">Checksum valid: report and evidence photos are unchanged.</string>
+    <string name="report_integrity_failed">Warning: checksum mismatch (content or evidence photo modified/missing).</string>
+    <string name="report_pdf_error">PDF export failed: %1$s</string>
+    <string name="report_share_error">Could not share report</string>
+    <string name="report_share_subject">Audit Report: %1$s</string>
+    <string name="report_share_pdf_subject">ComplianceGuard Report: %1$s</string>
     <string name="report_json_dialog_title">Audit Export (JSON)</string>
     <string name="report_json_share">Share JSON</string>
+    <string name="report_json_share_error">Could not share JSON</string>
 
     <!-- Defects Overview Screen -->
     <string name="defects_title">Open Defects &amp; Deadlines</string>
@@ -168,27 +234,69 @@
     <string name="settings_biometric_available">Optional: Protects the app on launch using fingerprint, face unlock, or device PIN.</string>
     <string name="settings_biometric_not_configured">Optional (no screen lock configured on this device yet).</string>
     <string name="settings_biometric_unavailable">Not available on this device — app launches unlocked.</string>
+    <string name="settings_biometric_setup_hint">Lock queued — please set up a device PIN or biometrics in system settings first.</string>
     <string name="settings_biometric_lock_now">Lock app now (test lock)</string>
     <string name="settings_reminders_title">Deadline Reminders (local)</string>
     <string name="settings_reminders_desc">Optional: Checks once daily on launch for overdue or upcoming defects (within 3 days) without cloud services.</string>
+    <string name="settings_reminders_enabled_toast">Deadline reminders enabled</string>
+    <string name="settings_reminders_denied_toast">Without notification permission, reminders cannot be shown</string>
     <string name="settings_reminders_test">Check reminders now</string>
     <string name="settings_branding_title">Company Branding (PDF Export)</string>
     <string name="settings_branding_subtitle">Automatically included in new PDF reports.</string>
     <string name="settings_branding_company_label">Company name in PDF header</string>
+    <string name="settings_branding_company_placeholder">e.g. Acme Inspection Services LLC</string>
     <string name="settings_branding_footer_label">Custom PDF footer (optional)</string>
+    <string name="settings_branding_footer_placeholder">e.g. Internal Document • info@company.com</string>
     <string name="settings_branding_pick_logo">Choose company logo</string>
     <string name="settings_branding_change_logo">Change logo</string>
     <string name="settings_branding_remove_logo">Remove logo</string>
     <string name="settings_branding_save">Save branding</string>
+    <string name="settings_branding_saved_toast">Branding saved</string>
+    <string name="settings_logo_saved_toast">Company logo saved</string>
+    <string name="settings_logo_error_toast">Could not load logo</string>
+    <string name="settings_logo_removed_toast">Logo removed</string>
     <string name="settings_foss_title">Open Source &amp; B2B Customization</string>
     <string name="settings_foss_subtitle">MIT License • All features unlocked locally</string>
     <string name="settings_foss_body">ComplianceGuard is 100% local, open source (MIT), and free of tracking, ads, or paywalls. Organizations needing custom mandatory checklists or white-label builds can share a project inquiry.</string>
     <string name="settings_foss_inquiry_btn">Share Pilot / White-Label inquiry</string>
+    <string name="settings_foss_inquiry_subject">ComplianceGuard White-Label / B2B Inquiry</string>
+    <string name="settings_foss_inquiry_chooser">Send B2B inquiry</string>
+    <string name="settings_foss_inquiry_body">ComplianceGuard Inquiry (Pilot / White-Label / Team Customization)\n\nCompany: %1$s\nNumber of inspectors: \nIndustry / Use case: \nRequested features (e.g. branding, checklists, support): </string>
+    <string name="settings_foss_inquiry_error">Could not share inquiry</string>
     <string name="settings_legal_title">Legal &amp; Privacy (100% Local)</string>
+    <string name="settings_legal_1">• Documentation tool: ComplianceGuard supports structured inspections and does not replace legal advice or official certification.</string>
+    <string name="settings_legal_2">• Strictly local &amp; offline: Audits, checklists, photos, signatures, templates, and your optional company logo remain exclusively on your device. No internet permission and no cloud transmission.</string>
+    <string name="settings_legal_3">• Manual exports: Data only leaves the device when you choose to share a PDF, CSV, JSON, or ZIP export.</string>
+    <string name="settings_legal_4">• Before commercial deployment: Add your own legal notice and privacy policy for your organization.</string>
     <string name="settings_support_title">Support Project</string>
     <string name="settings_support_desc">Voluntary support via Buy Me a Coffee.</string>
     <string name="settings_support_btn">Support</string>
+    <string name="settings_link_error">Could not open link</string>
+
+    <!-- Lock Screen & Toasts -->
     <string name="lock_screen_title">ComplianceGuard is locked</string>
     <string name="lock_screen_hint">Please unlock the app using fingerprint, face unlock, or device PIN.</string>
     <string name="lock_screen_btn">Unlock</string>
+    <string name="auth_failed_retry">Authentication not recognized. Please try again.</string>
+    <string name="toast_audit_deleted">Audit deleted</string>
+    <string name="toast_backup_saved">Backup saved (%1$d photos)%2$s</string>
+    <string name="toast_backup_encrypted_suffix"> (AES-256 encrypted)</string>
+    <string name="toast_backup_export_failed">Backup export failed: %1$s</string>
+    <string name="toast_backup_restored">Restored: %1$d audits, %2$d photos, %3$d templates (%4$d duplicates skipped)</string>
+    <string name="toast_backup_wrong_password">Incorrect backup password</string>
+    <string name="toast_backup_import_failed">Backup import failed: %1$s</string>
+    <string name="toast_backup_share_title">Share database backup</string>
+    <string name="toast_backup_share_error">Could not share backup</string>
+    <string name="toast_json_backup_imported">Imported: %1$d audits (%2$d duplicates skipped)</string>
+    <string name="toast_json_backup_failed">Import failed</string>
+    <string name="toast_reminder_sent">Reminder sent</string>
+    <string name="toast_reminder_disabled">Notifications are disabled</string>
+    <string name="toast_template_deleted">Template deleted</string>
+    <string name="toast_templates_exported">%1$d templates exported</string>
+    <string name="toast_templates_export_failed">Export failed: %1$s</string>
+    <string name="toast_templates_imported">%1$d new templates imported</string>
+    <string name="toast_templates_none_new">All templates already exist</string>
+    <string name="toast_templates_import_failed">Import failed: %1$s</string>
+    <string name="toast_audit_locked_ok">Audit completed &amp; locked!</string>
+    <string name="toast_audit_lock_failed">Could not finalize audit</string>
 </resources>

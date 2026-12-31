@@ -14,15 +14,11 @@ import com.example.data.BrandingPreferences
 import com.example.data.ChecklistItemEntity
 import com.example.data.ChecklistTemplateStore
 import com.example.data.CustomChecklistTemplate
-import com.example.monetization.EntitlementProvider
-import com.example.monetization.OpenPreviewEntitlementProvider
 import com.example.util.AppLockHelper
-import com.example.util.ComplianceLabels
 import com.example.util.DeadlineReminderHelper
 import com.example.util.EvidencePhotoStorage
 import com.example.util.LocalReportBuilder
 import com.example.util.ZipBackupManager
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,12 +30,19 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.util.Locale
+
+data class BackupRestoreSummary(
+    val importedAudits: Int,
+    val skippedDuplicates: Int,
+    val restoredPhotos: Int,
+    val importedTemplates: Int
+)
 
 class AuditViewModel(application: Application) : AndroidViewModel(application) {
     private val repository: AuditRepository
     private val brandingPreferences = BrandingPreferences(application)
     private val templateStore = ChecklistTemplateStore(application)
-    val entitlementProvider: EntitlementProvider = OpenPreviewEntitlementProvider()
     val allAudits: Flow<List<AuditEntity>>
     val allFailedItems: Flow<List<ChecklistItemEntity>>
 
@@ -67,7 +70,12 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
         repository = AuditRepository(auditDao)
         allAudits = repository.allAudits
         allFailedItems = repository.allFailedItems
+        viewModelScope.launch(Dispatchers.IO) {
+            EvidencePhotoStorage.cleanupOldExportCaches(application)
+        }
     }
+
+    private fun isGerman(): Boolean = Locale.getDefault().language.equals("de", ignoreCase = true)
 
     fun setBiometricLockEnabled(enabled: Boolean) {
         AppLockHelper.setBiometricLockEnabled(getApplication(), enabled)
@@ -137,7 +145,9 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
                     val count = _customTemplates.value.size
                     val json = templateStore.exportTemplatesJson()
                     val out = getApplication<Application>().contentResolver.openOutputStream(targetUri)
-                        ?: throw IllegalStateException("Datei konnte nicht geschrieben werden.")
+                        ?: throw IllegalStateException(
+                            if (isGerman()) "Datei konnte nicht geschrieben werden." else "Could not write file."
+                        )
                     out.use { it.write(json.toByteArray(StandardCharsets.UTF_8)) }
                     count
                 }
@@ -153,12 +163,10 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
                     val raw = getApplication<Application>().contentResolver.openInputStream(sourceUri)
                         ?.bufferedReader(StandardCharsets.UTF_8)
                         ?.use { it.readText() }
-                        ?: throw IllegalStateException("Datei konnte nicht gelesen werden.")
-                    val imported = templateStore.importTemplatesJson(raw)
-                    if (imported <= 0) {
-                        throw IllegalStateException("Keine gültigen Vorlagen in der Datei gefunden.")
-                    }
-                    imported
+                        ?: throw IllegalStateException(
+                            if (isGerman()) "Datei konnte nicht gelesen werden." else "Could not read file."
+                        )
+                    templateStore.importTemplatesJson(raw)
                 }
             }
             if (result.isSuccess) {
@@ -183,12 +191,14 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val json = exportFullBackup()
+                    val templatesJson = templateStore.exportTemplatesJson()
                     ZipBackupManager.writeZipBackup(
                         context = getApplication(),
                         targetUri = targetUri,
                         backupJson = json,
                         branding = _brandingConfig.value,
-                        password = password
+                        password = password,
+                        templatesJson = templatesJson
                     )
                 }
             }
@@ -196,21 +206,36 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun importZipBackup(sourceUri: Uri, password: String = "", onComplete: (Result<Int>) -> Unit) {
+    fun importZipBackup(
+        sourceUri: Uri,
+        password: String = "",
+        onComplete: (Result<BackupRestoreSummary>) -> Unit
+    ) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val imported = ZipBackupManager.readZipBackup(getApplication(), sourceUri, password)
-                    val inserted = restoreFullBackupSync(imported.backupJson)
-                    if (!inserted) {
-                        throw IllegalStateException("Auditdaten im Backup konnten nicht importiert werden.")
+                    val restoreResult = restoreFullBackupSync(imported.backupJson)
+                    val importedTemplates = imported.restoredTemplatesJson?.let {
+                        templateStore.importTemplatesJson(it)
+                    } ?: 0
+                    if (importedTemplates > 0) {
+                        _customTemplates.value = templateStore.loadTemplates()
                     }
-                    _brandingConfig.value = brandingPreferences.restoreFromBackup(
-                        companyName = imported.restoredCompanyName,
-                        footerText = imported.restoredFooterText,
-                        logoPath = imported.restoredLogoPath
+                    if (imported.hasBrandingMetadata || imported.restoredLogoPath != null) {
+                        _brandingConfig.value = brandingPreferences.restoreFromBackup(
+                            companyName = imported.restoredCompanyName,
+                            footerText = imported.restoredFooterText,
+                            logoPath = imported.restoredLogoPath,
+                            clearMissingLogo = imported.hasBrandingMetadata && imported.restoredLogoPath == null
+                        )
+                    }
+                    BackupRestoreSummary(
+                        importedAudits = restoreResult.first,
+                        skippedDuplicates = restoreResult.second,
+                        restoredPhotos = imported.restoredPhotosCount,
+                        importedTemplates = importedTemplates
                     )
-                    imported.restoredPhotosCount
                 }
             }
             onComplete(result)
@@ -235,13 +260,15 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
         onCreated: (Long) -> Unit
     ) {
         viewModelScope.launch {
+            val now = System.currentTimeMillis()
             val audit = AuditEntity(
                 title = title.trim(),
                 category = category,
                 inspectorName = inspectorName.trim(),
                 companyName = companyName.trim(),
                 locationAddress = locationAddress.trim(),
-                complianceScore = 100
+                createdAt = now,
+                complianceScore = AuditEntity.UNASSESSED_SCORE
             )
             val auditId = repository.insertAudit(audit)
 
@@ -256,11 +283,12 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
                         category = it.category,
                         severity = it.severity,
                         deadlineDays = it.deadlineDays,
-                        status = "Pending"
+                        status = "Pending",
+                        createdAt = now
                     )
                 }
             } else {
-                getDefaultItemsForCategory(auditId, category)
+                getDefaultItemsForCategory(auditId, category, now)
             }
             repository.insertItems(defaultItems)
 
@@ -275,36 +303,47 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
         onComplete: (Boolean) -> Unit
     ) {
         viewModelScope.launch {
-            val audit = repository.getAuditById(auditId)
-            if (audit == null || audit.isLocked()) {
-                onComplete(false)
-                return@launch
-            }
-            if (inspectorSignature.isBlank() || managerSignature.isBlank()) {
-                onComplete(false)
-                return@launch
-            }
+            val locked = withContext(Dispatchers.IO) {
+                val audit = repository.getAuditById(auditId)
+                if (audit == null || audit.isLocked()) return@withContext false
+                if (inspectorSignature.isBlank() || managerSignature.isBlank()) return@withContext false
 
-            val items = repository.getItemsForAuditSync(auditId)
-            val canonicalContent = buildCanonicalAuditContent(
-                audit = audit,
-                items = items,
-                inspectorSignature = inspectorSignature,
-                managerSignature = managerSignature
-            )
-            val reportHash = MessageDigest.getInstance("SHA-256")
-                .digest(canonicalContent.toByteArray(StandardCharsets.UTF_8))
-                .joinToString("") { "%02x".format(it) }
-            val signedAt = System.currentTimeMillis()
-            val locked = repository.lockAudit(
-                auditId,
-                "Abgeschlossen",
-                inspectorSignature,
-                managerSignature,
-                signedAt,
-                reportHash
-            )
+                val items = repository.getItemsForAuditSync(auditId)
+                val signedAt = System.currentTimeMillis()
+                val photoHashes = items.associate { it.id to EvidencePhotoStorage.sha256OfLocalFile(it.photoUri) }
+                val reportHash = computeAuditHashV2(
+                    audit = audit,
+                    items = items,
+                    inspectorSignature = inspectorSignature,
+                    managerSignature = managerSignature,
+                    signedAt = signedAt,
+                    photoHashes = photoHashes
+                )
+                repository.lockAudit(
+                    auditId,
+                    "Abgeschlossen",
+                    inspectorSignature,
+                    managerSignature,
+                    signedAt,
+                    reportHash
+                )
+            }
             onComplete(locked)
+        }
+    }
+
+    fun verifyAuditIntegrity(
+        audit: AuditEntity,
+        items: List<ChecklistItemEntity>,
+        onResult: (Boolean) -> Unit
+    ) {
+        viewModelScope.launch {
+            val valid = withContext(Dispatchers.IO) {
+                if (audit.reportHash.isBlank()) return@withContext false
+                val photoHashes = items.associate { it.id to EvidencePhotoStorage.sha256OfLocalFile(it.photoUri) }
+                verifyAuditHash(audit = audit, items = items, photoHashes = photoHashes)
+            }
+            onResult(valid)
         }
     }
 
@@ -312,13 +351,20 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val parentAudit = repository.getAuditById(auditId) ?: return@launch
             val parentItems = repository.getItemsForAuditSync(auditId)
+            val now = System.currentTimeMillis()
+            val german = isGerman()
+
+            val followUpPrefix = if (german) "Folgeprüfung: " else "Follow-up: "
+            val recheckPrefix = if (german) "[Nachprüfung] " else "[Follow-up] "
+            val prevNotePrefix = if (german) "Vorheriger Befund: " else "Previous finding: "
 
             val newAudit = AuditEntity(
-                title = "Folgeprüfung: ${parentAudit.title}",
+                title = "$followUpPrefix${parentAudit.title}",
                 category = parentAudit.category,
                 inspectorName = parentAudit.inspectorName,
                 companyName = parentAudit.companyName,
-                complianceScore = 100,
+                createdAt = now,
+                complianceScore = AuditEntity.UNASSESSED_SCORE,
                 status = "In Progress",
                 locationAddress = parentAudit.locationAddress
             )
@@ -329,13 +375,14 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
                 failedItems.map {
                     ChecklistItemEntity(
                         auditId = newAuditId,
-                        question = "[Nachprüfung] ${it.question}",
+                        question = "$recheckPrefix${it.question}",
                         category = it.category,
                         severity = it.severity,
                         status = "Pending",
-                        notes = if (it.notes.isNotBlank()) "Vorheriger Befund: ${it.notes}" else "",
+                        notes = if (it.notes.isNotBlank()) "$prevNotePrefix${it.notes}" else "",
                         deadlineDays = it.deadlineDays,
-                        photoUri = it.photoUri
+                        photoUri = it.photoUri,
+                        createdAt = now
                     )
                 }
             } else {
@@ -347,13 +394,13 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
                         severity = it.severity,
                         status = "Pending",
                         notes = "",
-                        deadlineDays = it.deadlineDays
+                        deadlineDays = it.deadlineDays,
+                        createdAt = now
                     )
                 }
             }
 
             repository.insertItems(itemsToInsert)
-            recalculateScore(newAuditId)
             onCreated(newAuditId)
         }
     }
@@ -362,7 +409,7 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
         val audits = repository.getAllAuditsSync()
         val root = JSONObject()
         root.put("exportDate", System.currentTimeMillis())
-        root.put("version", "2.0")
+        root.put("version", "2.1")
 
         val auditsArray = JSONArray()
         for (audit in audits) {
@@ -391,9 +438,9 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
                 itemObj.put("status", item.status)
                 itemObj.put("notes", item.notes)
                 itemObj.put("severity", item.severity)
-                itemObj.put("aiRecommendation", item.aiRecommendation)
                 itemObj.put("deadlineDays", item.deadlineDays)
                 itemObj.put("photoUri", item.photoUri)
+                itemObj.put("createdAt", item.createdAt)
                 itemsArray.put(itemObj)
             }
             auditObj.put("items", itemsArray)
@@ -403,104 +450,159 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
         root.toString(2)
     }
 
-    fun restoreFullBackup(jsonString: String, onComplete: (Boolean) -> Unit) {
+    fun restoreFullBackup(jsonString: String, onComplete: (Result<Pair<Int, Int>>) -> Unit) {
         viewModelScope.launch {
-            val success = withContext(Dispatchers.IO) {
-                restoreFullBackupSync(jsonString)
+            val result = withContext(Dispatchers.IO) {
+                runCatching { restoreFullBackupSync(jsonString) }
             }
-            onComplete(success)
+            onComplete(result)
         }
     }
 
-    private suspend fun restoreFullBackupSync(jsonString: String): Boolean {
-        return try {
-            val root = JSONObject(jsonString)
-            val auditsArray = root.getJSONArray("audits")
-            for (i in 0 until auditsArray.length()) {
-                val aObj = auditsArray.getJSONObject(i)
-                val audit = AuditEntity(
-                    title = aObj.optString("title", "Importiertes Audit"),
-                    category = aObj.optString("category", "General Operations"),
-                    inspectorName = aObj.optString("inspectorName", "Prüfer"),
-                    companyName = aObj.optString("companyName", "Unternehmen"),
-                    createdAt = aObj.optLong("createdAt", System.currentTimeMillis()),
-                    status = aObj.optString("status", "In Progress"),
-                    complianceScore = aObj.optInt("complianceScore", 100),
-                    summaryNotes = aObj.optString("summaryNotes", ""),
-                    locationAddress = aObj.optString("locationAddress", ""),
-                    executiveReport = aObj.optString("executiveReport", ""),
-                    inspectorSignature = aObj.optString("inspectorSignature", ""),
-                    managerSignature = aObj.optString("managerSignature", ""),
-                    signedAt = aObj.optLong("signedAt", 0L),
-                    reportHash = aObj.optString("reportHash", "")
-                )
-                val newAuditId = repository.insertAudit(audit)
+    private suspend fun restoreFullBackupSync(jsonString: String): Pair<Int, Int> {
+        val root = JSONObject(jsonString)
+        val auditsArray = root.getJSONArray("audits")
+        val existingAudits = repository.getAllAuditsSync()
+        val existingKeys = existingAudits.map { auditDedupeKey(it) }.toMutableSet()
+        val existingHashes = existingAudits.mapNotNull { it.reportHash.takeIf { h -> h.isNotBlank() } }.toMutableSet()
 
-                if (aObj.has("items")) {
-                    val itemsArray = aObj.getJSONArray("items")
-                    val itemsList = mutableListOf<ChecklistItemEntity>()
-                    for (j in 0 until itemsArray.length()) {
-                        val iObj = itemsArray.getJSONObject(j)
-                        itemsList.add(
-                            ChecklistItemEntity(
-                                auditId = newAuditId,
-                                question = iObj.optString("question", ""),
-                                category = iObj.optString("category", "Allgemein"),
-                                status = iObj.optString("status", "Pending"),
-                                notes = iObj.optString("notes", ""),
-                                severity = iObj.optString("severity", "Low"),
-                                aiRecommendation = iObj.optString("aiRecommendation", ""),
-                                deadlineDays = iObj.optInt("deadlineDays", 14),
-                                photoUri = iObj.optString("photoUri", "")
-                            )
+        var importedCount = 0
+        var skippedCount = 0
+        for (i in 0 until auditsArray.length()) {
+            val aObj = auditsArray.getJSONObject(i)
+            val audit = AuditEntity(
+                title = aObj.optString("title", if (isGerman()) "Importiertes Audit" else "Imported Audit"),
+                category = aObj.optString("category", "General Operations"),
+                inspectorName = aObj.optString("inspectorName", ""),
+                companyName = aObj.optString("companyName", ""),
+                createdAt = aObj.optLong("createdAt", System.currentTimeMillis()),
+                status = aObj.optString("status", "In Progress"),
+                complianceScore = aObj.optInt("complianceScore", AuditEntity.UNASSESSED_SCORE),
+                summaryNotes = aObj.optString("summaryNotes", ""),
+                locationAddress = aObj.optString("locationAddress", ""),
+                executiveReport = aObj.optString("executiveReport", ""),
+                inspectorSignature = aObj.optString("inspectorSignature", ""),
+                managerSignature = aObj.optString("managerSignature", ""),
+                signedAt = aObj.optLong("signedAt", 0L),
+                reportHash = aObj.optString("reportHash", "")
+            )
+            val key = auditDedupeKey(audit)
+            if (key in existingKeys || (audit.reportHash.isNotBlank() && audit.reportHash in existingHashes)) {
+                skippedCount++
+                continue
+            }
+            existingKeys.add(key)
+            if (audit.reportHash.isNotBlank()) existingHashes.add(audit.reportHash)
+
+            val newAuditId = repository.insertAudit(audit)
+            importedCount++
+
+            if (aObj.has("items")) {
+                val itemsArray = aObj.getJSONArray("items")
+                val itemsList = mutableListOf<ChecklistItemEntity>()
+                for (j in 0 until itemsArray.length()) {
+                    val iObj = itemsArray.getJSONObject(j)
+                    itemsList.add(
+                        ChecklistItemEntity(
+                            auditId = newAuditId,
+                            question = iObj.optString("question", ""),
+                            category = iObj.optString("category", if (isGerman()) "Allgemein" else "General"),
+                            status = iObj.optString("status", "Pending"),
+                            notes = iObj.optString("notes", ""),
+                            severity = iObj.optString("severity", "Low"),
+                            deadlineDays = iObj.optInt("deadlineDays", 14).coerceAtLeast(1),
+                            photoUri = iObj.optString("photoUri", ""),
+                            createdAt = iObj.optLong("createdAt", audit.createdAt)
                         )
-                    }
-                    repository.insertItems(itemsList)
+                    )
+                }
+                repository.insertItems(itemsList)
+                if (!audit.isLocked()) {
                     recalculateScore(newAuditId)
                 }
             }
-            true
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            false
         }
+        return importedCount to skippedCount
     }
 
-    private fun getDefaultItemsForCategory(auditId: Long, category: String): List<ChecklistItemEntity> {
+    private fun auditDedupeKey(audit: AuditEntity): String =
+        "${audit.title.trim().lowercase()}|${audit.companyName.trim().lowercase()}|${audit.createdAt}"
+
+    private fun getDefaultItemsForCategory(
+        auditId: Long,
+        category: String,
+        createdAt: Long
+    ): List<ChecklistItemEntity> {
+        if (!isGerman()) {
+            return when (category) {
+                "Gastronomy (HACCP)" -> listOf(
+                    ChecklistItemEntity(auditId = auditId, question = "Cold-chain temperatures within target range (≤ 4°C)", category = "HACCP", severity = "Critical", createdAt = createdAt),
+                    ChecklistItemEntity(auditId = auditId, question = "Hygiene and handwashing stations fully operational", category = "Hygiene", severity = "Critical", createdAt = createdAt),
+                    ChecklistItemEntity(auditId = auditId, question = "Food traceability and labeling up to date", category = "Documentation", severity = "Medium", createdAt = createdAt),
+                    ChecklistItemEntity(auditId = auditId, question = "Pest prevention and inspection logs current", category = "Safety", severity = "High", createdAt = createdAt),
+                    ChecklistItemEntity(auditId = auditId, question = "Work surfaces and equipment cleaned and sanitized", category = "Hygiene", severity = "High", createdAt = createdAt)
+                )
+                "Construction Safety" -> listOf(
+                    ChecklistItemEntity(auditId = auditId, question = "Personal protective equipment (PPE) worn on site", category = "Work Safety", severity = "Critical", createdAt = createdAt),
+                    ChecklistItemEntity(auditId = auditId, question = "Scaffolding and fall protection inspected and signed off", category = "Site Safety", severity = "Critical", createdAt = createdAt),
+                    ChecklistItemEntity(auditId = auditId, question = "Electrical cables and distribution panels intact and protected", category = "Electrical", severity = "High", createdAt = createdAt),
+                    ChecklistItemEntity(auditId = auditId, question = "Escape routes and emergency exits clear", category = "Fire Safety", severity = "Critical", createdAt = createdAt),
+                    ChecklistItemEntity(auditId = auditId, question = "Hazardous substances properly stored and labeled", category = "Hazmat", severity = "High", createdAt = createdAt)
+                )
+                "GDPR / IT Security" -> listOf(
+                    ChecklistItemEntity(auditId = auditId, question = "Physical server room protected against unauthorized access", category = "Physical Security", severity = "Critical", createdAt = createdAt),
+                    ChecklistItemEntity(auditId = auditId, question = "Clean-desk policy followed by all staff", category = "Privacy", severity = "Medium", createdAt = createdAt),
+                    ChecklistItemEntity(auditId = auditId, question = "Record of processing activities (Art. 30 GDPR) up to date", category = "Documentation", severity = "High", createdAt = createdAt),
+                    ChecklistItemEntity(auditId = auditId, question = "Access rights enforced using least-privilege principle", category = "IT Security", severity = "High", createdAt = createdAt),
+                    ChecklistItemEntity(auditId = auditId, question = "Disaster recovery and backup restore tests documented", category = "Continuity", severity = "Critical", createdAt = createdAt)
+                )
+                "Real Estate Inspection" -> listOf(
+                    ChecklistItemEntity(auditId = auditId, question = "Condition of walls, floors, ceilings, and doors inspected", category = "Structure", severity = "Medium", createdAt = createdAt),
+                    ChecklistItemEntity(auditId = auditId, question = "Plumbing, heating, and utility meters checked", category = "Building Systems", severity = "High", createdAt = createdAt),
+                    ChecklistItemEntity(auditId = auditId, question = "Smoke detectors and electrical installations visually inspected", category = "Safety", severity = "Critical", createdAt = createdAt),
+                    ChecklistItemEntity(auditId = auditId, question = "Windows, seals, and locks functioning properly", category = "Structure", severity = "Medium", createdAt = createdAt),
+                    ChecklistItemEntity(auditId = auditId, question = "Key inventory and meter readings documented", category = "Documentation", severity = "High", createdAt = createdAt)
+                )
+                else -> listOf(
+                    ChecklistItemEntity(auditId = auditId, question = "General operational safety and fire protection verified", category = "Safety", severity = "Critical", createdAt = createdAt),
+                    ChecklistItemEntity(auditId = auditId, question = "Documentation and certificates up to date", category = "Documentation", severity = "Medium", createdAt = createdAt),
+                    ChecklistItemEntity(auditId = auditId, question = "Workstations ergonomic and free of hazards", category = "Work Safety", severity = "Low", createdAt = createdAt)
+                )
+            }
+        }
         return when (category) {
             "Gastronomy (HACCP)" -> listOf(
-                ChecklistItemEntity(auditId = auditId, question = "Kühlkettentemperaturen im korrekten Bereich (≤ 4°C)", category = "HACCP", severity = "Critical"),
-                ChecklistItemEntity(auditId = auditId, question = "Hygiene und Händewaschstationen voll funktionsfähig", category = "Hygiene", severity = "Critical"),
-                ChecklistItemEntity(auditId = auditId, question = "Rückverfolgbarkeit von Lebensmitteln und Kennzeichnung", category = "Dokumentation", severity = "Medium"),
-                ChecklistItemEntity(auditId = auditId, question = "Schädlingsprävention und Kontrollnachweise aktuell", category = "Sicherheit", severity = "High"),
-                ChecklistItemEntity(auditId = auditId, question = "Oberflächen und Arbeitsgeräte sauber und desinfiziert", category = "Hygiene", severity = "High")
+                ChecklistItemEntity(auditId = auditId, question = "Kühlkettentemperaturen im korrekten Bereich (≤ 4°C)", category = "HACCP", severity = "Critical", createdAt = createdAt),
+                ChecklistItemEntity(auditId = auditId, question = "Hygiene und Händewaschstationen voll funktionsfähig", category = "Hygiene", severity = "Critical", createdAt = createdAt),
+                ChecklistItemEntity(auditId = auditId, question = "Rückverfolgbarkeit von Lebensmitteln und Kennzeichnung", category = "Dokumentation", severity = "Medium", createdAt = createdAt),
+                ChecklistItemEntity(auditId = auditId, question = "Schädlingsprävention und Kontrollnachweise aktuell", category = "Sicherheit", severity = "High", createdAt = createdAt),
+                ChecklistItemEntity(auditId = auditId, question = "Oberflächen und Arbeitsgeräte sauber und desinfiziert", category = "Hygiene", severity = "High", createdAt = createdAt)
             )
             "Construction Safety" -> listOf(
-                ChecklistItemEntity(auditId = auditId, question = "Persönliche Schutzausrüstung (PSA) wird getragen", category = "Arbeitsschutz", severity = "Critical"),
-                ChecklistItemEntity(auditId = auditId, question = "Gerüste und Absturzsicherungen ordnungsgemäß abgenommen", category = "Baustelle", severity = "Critical"),
-                ChecklistItemEntity(auditId = auditId, question = "Elektrische Leitungen und Verteiler fehlerfrei und geschützt", category = "Elektrik", severity = "High"),
-                ChecklistItemEntity(auditId = auditId, question = "Fluchtwege und Notausgänge auf der Baustelle frei", category = "Brandschutz", severity = "Critical"),
-                ChecklistItemEntity(auditId = auditId, question = "Gefahrstoffe vorschriftsmäßig gelagert und gekennzeichnet", category = "Gefahrgut", severity = "High")
+                ChecklistItemEntity(auditId = auditId, question = "Persönliche Schutzausrüstung (PSA) wird getragen", category = "Arbeitsschutz", severity = "Critical", createdAt = createdAt),
+                ChecklistItemEntity(auditId = auditId, question = "Gerüste und Absturzsicherungen ordnungsgemäß abgenommen", category = "Baustelle", severity = "Critical", createdAt = createdAt),
+                ChecklistItemEntity(auditId = auditId, question = "Elektrische Leitungen und Verteiler fehlerfrei und geschützt", category = "Elektrik", severity = "High", createdAt = createdAt),
+                ChecklistItemEntity(auditId = auditId, question = "Fluchtwege und Notausgänge auf der Baustelle frei", category = "Brandschutz", severity = "Critical", createdAt = createdAt),
+                ChecklistItemEntity(auditId = auditId, question = "Gefahrstoffe vorschriftsmäßig gelagert und gekennzeichnet", category = "Gefahrgut", severity = "High", createdAt = createdAt)
             )
             "GDPR / IT Security" -> listOf(
-                ChecklistItemEntity(auditId = auditId, question = "Physischer Serverraum ist gegen unbefugten Zutritt gesichert", category = "Physische Sicherheit", severity = "Critical"),
-                ChecklistItemEntity(auditId = auditId, question = "Clean-Desk-Policy wird von allen Mitarbeitern eingehalten", category = "Datenschutz", severity = "Medium"),
-                ChecklistItemEntity(auditId = auditId, question = "Aktuelles Verzeichnis von Verarbeitungstätigkeiten (Art. 30 DSGVO)", category = "Dokumentation", severity = "High"),
-                ChecklistItemEntity(auditId = auditId, question = "Zugriffsrechte und Berechtigungen nach Least-Privilege", category = "IT-Sicherheit", severity = "High"),
-                ChecklistItemEntity(auditId = auditId, question = "Notfall- und Backup-Wiederherstellungstests protokolliert", category = "Betriebskontinuität", severity = "Critical")
+                ChecklistItemEntity(auditId = auditId, question = "Physischer Serverraum ist gegen unbefugten Zutritt gesichert", category = "Physische Sicherheit", severity = "Critical", createdAt = createdAt),
+                ChecklistItemEntity(auditId = auditId, question = "Clean-Desk-Policy wird von allen Mitarbeitern eingehalten", category = "Datenschutz", severity = "Medium", createdAt = createdAt),
+                ChecklistItemEntity(auditId = auditId, question = "Aktuelles Verzeichnis von Verarbeitungstätigkeiten (Art. 30 DSGVO)", category = "Dokumentation", severity = "High", createdAt = createdAt),
+                ChecklistItemEntity(auditId = auditId, question = "Zugriffsrechte und Berechtigungen nach Least-Privilege", category = "IT-Sicherheit", severity = "High", createdAt = createdAt),
+                ChecklistItemEntity(auditId = auditId, question = "Notfall- und Backup-Wiederherstellungstests protokolliert", category = "Betriebskontinuität", severity = "Critical", createdAt = createdAt)
             )
             "Real Estate Inspection" -> listOf(
-                ChecklistItemEntity(auditId = auditId, question = "Zustand von Wänden, Böden, Decken und Türen geprüft", category = "Substanz", severity = "Medium"),
-                ChecklistItemEntity(auditId = auditId, question = "Sanitäranlagen, Heizung und Wasserzähler abgelesen", category = "Haustechnik", severity = "High"),
-                ChecklistItemEntity(auditId = auditId, question = "Rauchmelder und Elektroinstallation sichtgeprüft", category = "Sicherheit", severity = "Critical"),
-                ChecklistItemEntity(auditId = auditId, question = "Fenster, Dichtungen und Schließanlage funktionsfähig", category = "Substanz", severity = "Medium"),
-                ChecklistItemEntity(auditId = auditId, question = "Schlüsselbestand und Zählerstände dokumentiert", category = "Dokumentation", severity = "High")
+                ChecklistItemEntity(auditId = auditId, question = "Zustand von Wänden, Böden, Decken und Türen geprüft", category = "Substanz", severity = "Medium", createdAt = createdAt),
+                ChecklistItemEntity(auditId = auditId, question = "Sanitäranlagen, Heizung und Wasserzähler abgelesen", category = "Haustechnik", severity = "High", createdAt = createdAt),
+                ChecklistItemEntity(auditId = auditId, question = "Rauchmelder und Elektroinstallation sichtgeprüft", category = "Sicherheit", severity = "Critical", createdAt = createdAt),
+                ChecklistItemEntity(auditId = auditId, question = "Fenster, Dichtungen und Schließanlage funktionsfähig", category = "Substanz", severity = "Medium", createdAt = createdAt),
+                ChecklistItemEntity(auditId = auditId, question = "Schlüsselbestand und Zählerstände dokumentiert", category = "Dokumentation", severity = "High", createdAt = createdAt)
             )
             else -> listOf(
-                ChecklistItemEntity(auditId = auditId, question = "Allgemeine Betriebssicherheit und Brandschutz geprüft", category = "Sicherheit", severity = "Critical"),
-                ChecklistItemEntity(auditId = auditId, question = "Dokumentation und Zertifikate auf aktuellem Stand", category = "Dokumentation", severity = "Medium"),
-                ChecklistItemEntity(auditId = auditId, question = "Arbeitsplätze ergonomisch und unfallfrei eingerichtet", category = "Arbeitsschutz", severity = "Low")
+                ChecklistItemEntity(auditId = auditId, question = "Allgemeine Betriebssicherheit und Brandschutz geprüft", category = "Sicherheit", severity = "Critical", createdAt = createdAt),
+                ChecklistItemEntity(auditId = auditId, question = "Dokumentation und Zertifikate auf aktuellem Stand", category = "Dokumentation", severity = "Medium", createdAt = createdAt),
+                ChecklistItemEntity(auditId = auditId, question = "Arbeitsplätze ergonomisch und unfallfrei eingerichtet", category = "Arbeitsschutz", severity = "Low", createdAt = createdAt)
             )
         }
     }
@@ -510,8 +612,16 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
             val audit = repository.getAuditById(item.auditId)
             if (audit?.isLocked() == true) return@launch
             val existingItems = repository.getItemsForAuditSync(item.auditId)
-            val previousPhotoUri = existingItems.firstOrNull { it.id == item.id }?.photoUri.orEmpty()
-            repository.updateItemIfUnlocked(item.copy(status = newStatus, notes = newNotes))
+            val existing = existingItems.firstOrNull { it.id == item.id }
+            val previousPhotoUri = existing?.photoUri.orEmpty()
+            val updatedCreatedAt = if (newStatus == "Failed" && existing?.status != "Failed") {
+                System.currentTimeMillis()
+            } else {
+                existing?.createdAt ?: item.createdAt
+            }
+            repository.updateItemIfUnlocked(
+                item.copy(status = newStatus, notes = newNotes, createdAt = updatedCreatedAt)
+            )
             if (previousPhotoUri.isNotBlank() && previousPhotoUri != item.photoUri) {
                 withContext(Dispatchers.IO) {
                     val referenced = repository.getAllReferencedPhotoUris()
@@ -524,16 +634,45 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun addItem(auditId: Long, question: String, category: String, severity: String) {
+    fun updateItemDetails(
+        item: ChecklistItemEntity,
+        question: String,
+        category: String,
+        severity: String,
+        deadlineDays: Int
+    ) {
+        viewModelScope.launch {
+            if (repository.getAuditById(item.auditId)?.isLocked() == true) return@launch
+            val cleanQuestion = question.trim()
+            if (cleanQuestion.isBlank()) return@launch
+            repository.updateItemDetailsIfUnlocked(
+                itemId = item.id,
+                question = cleanQuestion,
+                category = category.trim().ifBlank { if (isGerman()) "Allgemein" else "General" },
+                severity = severity,
+                deadlineDays = deadlineDays.coerceAtLeast(1)
+            )
+        }
+    }
+
+    fun addItem(
+        auditId: Long,
+        question: String,
+        category: String,
+        severity: String,
+        deadlineDays: Int = 14
+    ) {
         viewModelScope.launch {
             if (repository.getAuditById(auditId)?.isLocked() == true) return@launch
             repository.insertItem(
                 ChecklistItemEntity(
                     auditId = auditId,
                     question = question.trim(),
-                    category = category.trim().ifBlank { "Allgemein" },
+                    category = category.trim().ifBlank { if (isGerman()) "Allgemein" else "General" },
                     severity = severity,
-                    status = "Pending"
+                    deadlineDays = deadlineDays.coerceAtLeast(1),
+                    status = "Pending",
+                    createdAt = System.currentTimeMillis()
                 )
             )
             recalculateScore(auditId)
@@ -561,13 +700,7 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
         val audit = repository.getAuditById(auditId) ?: return
         if (audit.isLocked()) return
         val items = repository.getItemsForAuditSync(auditId)
-        val scoredItems = items.filter { it.status != "N/A" && it.status != "Pending" }
-        val score = if (scoredItems.isEmpty()) {
-            100
-        } else {
-            val passedCount = scoredItems.count { it.status == "Passed" }
-            (passedCount * 100) / scoredItems.size
-        }
+        val score = computeComplianceScore(items)
         repository.updateComplianceScoreIfUnlocked(auditId, score)
     }
 
@@ -601,12 +734,13 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
                 ChecklistItemEntity(
                     auditId = auditId,
                     question = title.trim(),
-                    category = "Foto-Befund",
+                    category = if (isGerman()) "Foto-Befund" else "Photo Finding",
                     status = "Failed",
                     notes = notes.trim(),
                     severity = severity,
                     deadlineDays = deadlineDays.coerceAtLeast(1),
-                    photoUri = savedPhotoUri
+                    photoUri = savedPhotoUri,
+                    createdAt = System.currentTimeMillis()
                 )
             )
             recalculateScore(auditId)
@@ -631,6 +765,13 @@ class AuditViewModel(application: Application) : AndroidViewModel(application) {
             repository.updateExecutiveReportIfUnlocked(auditId, reportText)
         }
     }
+}
+
+internal fun computeComplianceScore(items: List<ChecklistItemEntity>): Int {
+    val scoredItems = items.filter { it.status == "Passed" || it.status == "Failed" }
+    if (scoredItems.isEmpty()) return AuditEntity.UNASSESSED_SCORE
+    val passedCount = scoredItems.count { it.status == "Passed" }
+    return (passedCount * 100) / scoredItems.size
 }
 
 internal fun buildCanonicalAuditContent(
@@ -662,3 +803,55 @@ internal fun buildCanonicalAuditContent(
             .append(item.photoUri).append(';')
     }
 }
+
+internal fun computeAuditHashV2(
+    audit: AuditEntity,
+    items: List<ChecklistItemEntity>,
+    inspectorSignature: String,
+    managerSignature: String,
+    signedAt: Long,
+    photoHashes: Map<Long, String>
+): String {
+    val canonical = buildString {
+        append("v2|")
+        append(signedAt).append('|')
+        append(buildCanonicalAuditContent(audit, items, inspectorSignature, managerSignature))
+        append("|photos:")
+        items.sortedBy { it.id }.forEach { item ->
+            append(item.id).append('=').append(photoHashes[item.id].orEmpty()).append(';')
+        }
+    }
+    return sha256Hex(canonical)
+}
+
+internal fun verifyAuditHash(
+    audit: AuditEntity,
+    items: List<ChecklistItemEntity>,
+    photoHashes: Map<Long, String>
+): Boolean {
+    if (audit.reportHash.isBlank()) return false
+    val expectedV2 = computeAuditHashV2(
+        audit = audit,
+        items = items,
+        inspectorSignature = audit.inspectorSignature,
+        managerSignature = audit.managerSignature,
+        signedAt = audit.signedAt,
+        photoHashes = photoHashes
+    )
+    if (audit.reportHash.equals(expectedV2, ignoreCase = true)) return true
+    // Legacy v1 compatibility for audits locked before signedAt/photo hashing
+    val expectedV1 = sha256Hex(
+        buildCanonicalAuditContent(
+            audit = audit,
+            items = items,
+            inspectorSignature = audit.inspectorSignature,
+            managerSignature = audit.managerSignature
+        )
+    )
+    return audit.reportHash.equals(expectedV1, ignoreCase = true)
+}
+
+private fun sha256Hex(input: String): String =
+    MessageDigest.getInstance("SHA-256")
+        .digest(input.toByteArray(StandardCharsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }

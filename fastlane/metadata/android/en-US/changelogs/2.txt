@@ -1,0 +1,7 @@
+• 100% offline FOSS release without Firebase or internet permission
+• Fullscreen photo viewer & stroke undo in Photo Markup
+• Checklist progress bar, status filters (All/Open/Defects) & UTF-8 .csv file export
+• Automatic cleanup of orphaned evidence photos on deletion
+• Autocomplete quick-picks for companies & JSON template import/export
+• AES-256 encrypted ZIP backups & score trend chart
+• Fully bilingual interface (German & English)

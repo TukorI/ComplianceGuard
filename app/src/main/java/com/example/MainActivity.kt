@@ -52,12 +52,12 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.example.ui.screens.AiScanScreen
 import com.example.ui.screens.AuditDetailScreen
 import com.example.ui.screens.BusinessSettingsScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DefectsOverviewScreen
 import com.example.ui.screens.NewAuditScreen
+import com.example.ui.screens.PhotoMarkupScreen
 import com.example.ui.screens.ReportScreen
 import com.example.ui.theme.ComplianceGuardTheme
 import com.example.util.AppLockAvailability
@@ -66,14 +66,32 @@ import com.example.util.DeadlineReminderHelper
 import com.example.util.EncryptedBackupPasswordRequiredException
 import com.example.util.InvalidBackupPasswordException
 import com.example.viewmodel.AuditViewModel
+import androidx.compose.runtime.remember
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
     private val viewModel: AuditViewModel by viewModels()
+    private val pendingReminderAuditId = MutableStateFlow(0L)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeReminderIntent(intent)
+    }
+
+    private fun consumeReminderIntent(targetIntent: Intent?) {
+        val auditId = targetIntent?.getLongExtra(DeadlineReminderHelper.EXTRA_AUDIT_ID, 0L) ?: 0L
+        if (auditId > 0L) {
+            targetIntent?.removeExtra(DeadlineReminderHelper.EXTRA_AUDIT_ID)
+            pendingReminderAuditId.value = auditId
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        consumeReminderIntent(intent)
 
         val authenticationError = mutableStateOf("")
         val executor = ContextCompat.getMainExecutor(this)
@@ -99,7 +117,7 @@ class MainActivity : FragmentActivity() {
 
                 override fun onAuthenticationFailed() {
                     super.onAuthenticationFailed()
-                    authenticationError.value = "Authentifizierung nicht erkannt. Bitte erneut versuchen."
+                    authenticationError.value = getString(R.string.auth_failed_retry)
                 }
             }
         )
@@ -238,12 +256,16 @@ class MainActivity : FragmentActivity() {
                         }
                     }
 
-                    val reminderAuditId = intent?.getLongExtra(DeadlineReminderHelper.EXTRA_AUDIT_ID, 0L) ?: 0L
+                    val reminderAuditId by pendingReminderAuditId.collectAsState()
                     LaunchedEffect(reminderAuditId) {
                         if (reminderAuditId > 0L) {
-                            intent?.removeExtra(DeadlineReminderHelper.EXTRA_AUDIT_ID)
+                            pendingReminderAuditId.value = 0L
                             navController.navigate("audit_detail/$reminderAuditId")
                         }
+                    }
+
+                    val failedAuditIds = remember(failedItems) {
+                        failedItems.map { it.auditId }.toSet()
                     }
 
                     NavHost(navController = navController, startDestination = "dashboard") {
@@ -251,6 +273,7 @@ class MainActivity : FragmentActivity() {
                             DashboardScreen(
                                 audits = audits,
                                 openDefectsCount = failedItems.size,
+                                failedAuditIds = failedAuditIds,
                                 isDarkTheme = isDarkTheme,
                                 onToggleDarkTheme = { viewModel.toggleDarkTheme() },
                                 onNewAuditClick = { navController.navigate("new_audit") },
@@ -262,7 +285,11 @@ class MainActivity : FragmentActivity() {
                                 },
                                 onDeleteAudit = { audit ->
                                     viewModel.deleteAudit(audit)
-                                    Toast.makeText(applicationContext, "Audit gelöscht", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(
+                                        applicationContext,
+                                        getString(R.string.toast_audit_deleted),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 },
                                 onOpenDefects = {
                                     navController.navigate("defects_overview")
@@ -270,16 +297,23 @@ class MainActivity : FragmentActivity() {
                                 onExportZipBackup = { uri, password ->
                                     viewModel.exportZipBackup(uri, password) { result ->
                                         result.onSuccess { photoCount ->
-                                            val suffix = if (password.isNotBlank()) " (AES-256 verschlüsselt)" else ""
+                                            val suffix = if (password.isNotBlank()) {
+                                                getString(R.string.toast_backup_encrypted_suffix)
+                                            } else {
+                                                ""
+                                            }
                                             Toast.makeText(
                                                 applicationContext,
-                                                "Backup gespeichert ($photoCount Fotos)$suffix",
+                                                getString(R.string.toast_backup_saved, photoCount, suffix),
                                                 Toast.LENGTH_LONG
                                             ).show()
                                         }.onFailure { err ->
                                             Toast.makeText(
                                                 applicationContext,
-                                                "Backup-Export fehlgeschlagen: ${err.localizedMessage ?: "Unbekannter Fehler"}",
+                                                getString(
+                                                    R.string.toast_backup_export_failed,
+                                                    err.localizedMessage ?: getString(R.string.unknown_error)
+                                                ),
                                                 Toast.LENGTH_LONG
                                             ).show()
                                         }
@@ -287,10 +321,16 @@ class MainActivity : FragmentActivity() {
                                 },
                                 onImportZipBackup = { uri, password, onPasswordRequired ->
                                     viewModel.importZipBackup(uri, password) { result ->
-                                        result.onSuccess { photoCount ->
+                                        result.onSuccess { summary ->
                                             Toast.makeText(
                                                 applicationContext,
-                                                "Backup wiederhergestellt ($photoCount Fotos)",
+                                                getString(
+                                                    R.string.toast_backup_restored,
+                                                    summary.importedAudits,
+                                                    summary.restoredPhotos,
+                                                    summary.importedTemplates,
+                                                    summary.skippedDuplicates
+                                                ),
                                                 Toast.LENGTH_LONG
                                             ).show()
                                         }.onFailure { err ->
@@ -301,7 +341,8 @@ class MainActivity : FragmentActivity() {
                                                 is InvalidBackupPasswordException -> {
                                                     Toast.makeText(
                                                         applicationContext,
-                                                        err.localizedMessage ?: "Falsches Backup-Passwort",
+                                                        err.localizedMessage
+                                                            ?: getString(R.string.toast_backup_wrong_password),
                                                         Toast.LENGTH_LONG
                                                     ).show()
                                                     onPasswordRequired(uri)
@@ -309,7 +350,10 @@ class MainActivity : FragmentActivity() {
                                                 else -> {
                                                     Toast.makeText(
                                                         applicationContext,
-                                                        "Backup-Import fehlgeschlagen: ${err.localizedMessage ?: "Unbekannter Fehler"}",
+                                                        getString(
+                                                            R.string.toast_backup_import_failed,
+                                                            err.localizedMessage ?: getString(R.string.unknown_error)
+                                                        ),
                                                         Toast.LENGTH_LONG
                                                     ).show()
                                                 }
@@ -327,23 +371,36 @@ class MainActivity : FragmentActivity() {
                                                 putExtra(Intent.EXTRA_TEXT, json)
                                                 type = "application/json"
                                             }
-                                            startActivity(Intent.createChooser(sendIntent, "Datenbank-Backup teilen"))
+                                            startActivity(
+                                                Intent.createChooser(
+                                                    sendIntent,
+                                                    getString(R.string.toast_backup_share_title)
+                                                )
+                                            )
                                         } catch (_: Exception) {
                                             Toast.makeText(
                                                 applicationContext,
-                                                "Backup konnte nicht geteilt werden",
+                                                getString(R.string.toast_backup_share_error),
                                                 Toast.LENGTH_SHORT
                                             ).show()
                                         }
                                     }
                                 },
                                 onImportBackup = { json ->
-                                    viewModel.restoreFullBackup(json) { success ->
-                                        Toast.makeText(
-                                            applicationContext,
-                                            if (success) "Backup erfolgreich importiert!" else "Fehler beim Importieren",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
+                                    viewModel.restoreFullBackup(json) { result ->
+                                        result.onSuccess { (imported, skipped) ->
+                                            Toast.makeText(
+                                                applicationContext,
+                                                getString(R.string.toast_json_backup_imported, imported, skipped),
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }.onFailure {
+                                            Toast.makeText(
+                                                applicationContext,
+                                                getString(R.string.toast_json_backup_failed),
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
                                     }
                                 },
                                 onOpenBusinessSettings = {
@@ -354,7 +411,6 @@ class MainActivity : FragmentActivity() {
                         composable("business_settings") {
                             BusinessSettingsScreen(
                                 brandingConfig = brandingConfig,
-                                entitlementProvider = viewModel.entitlementProvider,
                                 isBiometricLockEnabled = isBiometricLockEnabled,
                                 onToggleBiometricLock = { enabled ->
                                     viewModel.setBiometricLockEnabled(enabled)
@@ -371,7 +427,10 @@ class MainActivity : FragmentActivity() {
                                     )
                                     Toast.makeText(
                                         applicationContext,
-                                        if (sent) "Erinnerung gesendet" else "Benachrichtigungen sind deaktiviert",
+                                        getString(
+                                            if (sent) R.string.toast_reminder_sent
+                                            else R.string.toast_reminder_disabled
+                                        ),
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 },
@@ -407,20 +466,27 @@ class MainActivity : FragmentActivity() {
                                 customTemplates = customTemplates,
                                 onDeleteTemplate = { templateId ->
                                     viewModel.deleteCustomTemplate(templateId)
-                                    Toast.makeText(applicationContext, "Vorlage gelöscht", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(
+                                        applicationContext,
+                                        getString(R.string.toast_template_deleted),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 },
                                 onExportTemplates = { uri ->
                                     viewModel.exportTemplatesToUri(uri) { result ->
                                         result.onSuccess { count ->
                                             Toast.makeText(
                                                 applicationContext,
-                                                "$count Vorlagen exportiert",
+                                                getString(R.string.toast_templates_exported, count),
                                                 Toast.LENGTH_SHORT
                                             ).show()
                                         }.onFailure { err ->
                                             Toast.makeText(
                                                 applicationContext,
-                                                "Export fehlgeschlagen: ${err.localizedMessage ?: "Unbekannter Fehler"}",
+                                                getString(
+                                                    R.string.toast_templates_export_failed,
+                                                    err.localizedMessage ?: getString(R.string.unknown_error)
+                                                ),
                                                 Toast.LENGTH_LONG
                                             ).show()
                                         }
@@ -431,13 +497,17 @@ class MainActivity : FragmentActivity() {
                                         result.onSuccess { count ->
                                             Toast.makeText(
                                                 applicationContext,
-                                                "$count Vorlagen importiert",
+                                                if (count > 0) getString(R.string.toast_templates_imported, count)
+                                                else getString(R.string.toast_templates_none_new),
                                                 Toast.LENGTH_SHORT
                                             ).show()
                                         }.onFailure { err ->
                                             Toast.makeText(
                                                 applicationContext,
-                                                "Import fehlgeschlagen: ${err.localizedMessage ?: "Unbekannter Fehler"}",
+                                                getString(
+                                                    R.string.toast_templates_import_failed,
+                                                    err.localizedMessage ?: getString(R.string.unknown_error)
+                                                ),
                                                 Toast.LENGTH_LONG
                                             ).show()
                                         }
@@ -475,8 +545,11 @@ class MainActivity : FragmentActivity() {
                                 onUpdateStatus = { item, status, notes ->
                                     viewModel.updateItemStatus(item, status, notes)
                                 },
-                                onAddItem = { q, cat, sev ->
-                                    viewModel.addItem(auditId, q, cat, sev)
+                                onUpdateItemDetails = { item, q, cat, sev, deadlineDays ->
+                                    viewModel.updateItemDetails(item, q, cat, sev, deadlineDays)
+                                },
+                                onAddItem = { q, cat, sev, deadlineDays ->
+                                    viewModel.addItem(auditId, q, cat, sev, deadlineDays)
                                 },
                                 onDeleteItem = { item ->
                                     viewModel.deleteItem(item)
@@ -497,7 +570,7 @@ class MainActivity : FragmentActivity() {
                             arguments = listOf(navArgument("auditId") { type = NavType.LongType })
                         ) { backStackEntry ->
                             val auditId = backStackEntry.arguments?.getLong("auditId") ?: 0L
-                            AiScanScreen(
+                            PhotoMarkupScreen(
                                 auditId = auditId,
                                 onBack = { navController.popBackStack() },
                                 onSaveFinding = { id, bitmap, title, notes, severity, deadlineDays, onComplete ->
@@ -534,10 +607,16 @@ class MainActivity : FragmentActivity() {
                                     ) { success ->
                                         Toast.makeText(
                                             applicationContext,
-                                            if (success) "Audit abgeschlossen & gesperrt!" else "Audit konnte nicht abgeschlossen werden",
+                                            getString(
+                                                if (success) R.string.toast_audit_locked_ok
+                                                else R.string.toast_audit_lock_failed
+                                            ),
                                             Toast.LENGTH_SHORT
                                         ).show()
                                     }
+                                },
+                                onVerifyIntegrity = { targetAudit, targetItems, callback ->
+                                    viewModel.verifyAuditIntegrity(targetAudit, targetItems, callback)
                                 },
                                 brandingConfig = brandingConfig
                             )

@@ -16,8 +16,11 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -31,6 +34,8 @@ import com.example.data.BrandingConfig
 import com.example.data.ChecklistItemEntity
 import com.example.ui.components.SignaturePad
 import com.example.ui.components.SignaturePreview
+import com.example.ui.theme.StatusFailed
+import com.example.ui.theme.StatusPassed
 import com.example.util.ComplianceLabels
 import com.example.util.PdfReportGenerator
 import kotlinx.coroutines.Dispatchers
@@ -54,7 +59,7 @@ fun buildAuditJsonExport(
     root.put("company", audit?.companyName.orEmpty())
     root.put("inspector", audit?.inspectorName.orEmpty())
     root.put("location", audit?.locationAddress.orEmpty())
-    root.put("score", audit?.complianceScore ?: 100)
+    root.put("score", audit?.complianceScore ?: AuditEntity.UNASSESSED_SCORE)
     root.put("report", reportText)
     if (audit != null && audit.signedAt > 0L) {
         root.put("signedAt", audit.signedAt)
@@ -87,6 +92,7 @@ fun ReportScreen(
     onGenerateReport: () -> Unit,
     onSaveExecutiveReport: (String) -> Unit = {},
     onLockAudit: (inspectorSignature: String, managerSignature: String) -> Unit,
+    onVerifyIntegrity: (AuditEntity, List<ChecklistItemEntity>, (Boolean) -> Unit) -> Unit = { _, _, _ -> },
     brandingConfig: BrandingConfig = BrandingConfig()
 ) {
     val context = LocalContext.current
@@ -94,16 +100,18 @@ fun ReportScreen(
     val executiveReport = audit?.executiveReport.orEmpty()
     val isLocked = audit?.isLocked() == true
 
-    var inspectorSigned by remember(audit?.id) { mutableStateOf(false) }
-    var managerSigned by remember(audit?.id) { mutableStateOf(false) }
-    var inspectorSignature by remember(audit?.id) { mutableStateOf("") }
-    var managerSignature by remember(audit?.id) { mutableStateOf("") }
-    var showJsonDialog by remember { mutableStateOf(false) }
+    var inspectorSigned by rememberSaveable(audit?.id) { mutableStateOf(false) }
+    var managerSigned by rememberSaveable(audit?.id) { mutableStateOf(false) }
+    var inspectorSignature by rememberSaveable(audit?.id) { mutableStateOf("") }
+    var managerSignature by rememberSaveable(audit?.id) { mutableStateOf("") }
+    var showJsonDialog by rememberSaveable { mutableStateOf(false) }
     var isExportingPdf by remember { mutableStateOf(false) }
-    var isEditingSummary by remember(audit?.id) { mutableStateOf(false) }
-    var editableSummary by remember(audit?.id, executiveReport) { mutableStateOf(executiveReport) }
+    var isVerifyingIntegrity by remember { mutableStateOf(false) }
+    var integrityResult by remember(audit?.id) { mutableStateOf<Boolean?>(null) }
+    var isEditingSummary by rememberSaveable(audit?.id) { mutableStateOf(false) }
+    var editableSummary by rememberSaveable(audit?.id, executiveReport) { mutableStateOf(executiveReport) }
 
-    val dateFormat = remember { SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.GERMANY) }
+    val dateFormat = remember { SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()) }
 
     fun exportPdf(shouldPrint: Boolean) {
         val currentAudit = audit ?: return
@@ -124,13 +132,16 @@ fun ReportScreen(
                     PdfReportGenerator.sharePdf(
                         context = context,
                         pdfFile = pdfFile,
-                        subject = "ComplianceGuard Bericht: ${currentAudit.title}"
+                        subject = context.getString(R.string.report_share_pdf_subject, currentAudit.title)
                     )
                 }
             } catch (e: Exception) {
                 Toast.makeText(
                     context,
-                    "PDF-Export fehlgeschlagen: ${e.localizedMessage ?: "Unbekannter Fehler"}",
+                    context.getString(
+                        R.string.report_pdf_error,
+                        e.localizedMessage ?: context.getString(R.string.unknown_error)
+                    ),
                     Toast.LENGTH_LONG
                 ).show()
             } finally {
@@ -166,14 +177,23 @@ fun ReportScreen(
                             Icon(Icons.Default.PictureAsPdf, contentDescription = stringResource(R.string.report_share_pdf))
                         }
                         IconButton(onClick = {
+                            val scoreLine = if (audit.hasAssessedScore()) {
+                                context.getString(R.string.report_score_line, audit.complianceScore)
+                            } else {
+                                context.getString(R.string.report_score_unassessed_line)
+                            }
                             val sendIntent = Intent().apply {
                                 action = Intent.ACTION_SEND
-                                putExtra(Intent.EXTRA_SUBJECT, "Audit-Bericht: ${audit.title}")
+                                putExtra(
+                                    Intent.EXTRA_SUBJECT,
+                                    context.getString(R.string.report_share_subject, audit.title)
+                                )
                                 putExtra(
                                     Intent.EXTRA_TEXT,
                                     buildString {
-                                        append("Audit-Bericht (${audit.title})\n")
-                                        append("Compliance-Score: ${audit.complianceScore} %\n")
+                                        append(context.getString(R.string.report_share_subject, audit.title))
+                                        append('\n')
+                                        append(scoreLine).append('\n')
                                         if (executiveReport.isNotBlank()) {
                                             append("\n$executiveReport")
                                         }
@@ -186,7 +206,11 @@ fun ReportScreen(
                                     Intent.createChooser(sendIntent, context.getString(R.string.report_share_text))
                                 )
                             } catch (_: Exception) {
-                                Toast.makeText(context, "Bericht konnte nicht geteilt werden", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.report_share_error),
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
                         }) {
                             Icon(Icons.Default.Share, contentDescription = stringResource(R.string.report_share_text))
@@ -269,9 +293,17 @@ fun ReportScreen(
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        stringResource(R.string.report_score_line, audit?.complianceScore ?: 100),
+                        if (audit?.hasAssessedScore() == true) {
+                            stringResource(R.string.report_score_line, audit.complianceScore)
+                        } else {
+                            stringResource(R.string.report_score_unassessed_line)
+                        },
                         style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = if (audit?.hasAssessedScore() == true) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -443,12 +475,67 @@ fun ReportScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (!isVerifyingIntegrity) {
+                                                isVerifyingIntegrity = true
+                                                onVerifyIntegrity(audit, items) { isValid ->
+                                                    isVerifyingIntegrity = false
+                                                    integrityResult = isValid
+                                                    Toast.makeText(
+                                                        context,
+                                                        context.getString(
+                                                            if (isValid) R.string.report_integrity_ok
+                                                            else R.string.report_integrity_failed
+                                                        ),
+                                                        Toast.LENGTH_LONG
+                                                    ).show()
+                                                }
+                                            }
+                                        },
+                                        enabled = !isVerifyingIntegrity,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("report_verify_integrity_button")
+                                    ) {
+                                        Icon(
+                                            Icons.Default.VerifiedUser,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(stringResource(R.string.report_verify_integrity))
+                                    }
+                                    integrityResult?.let { valid ->
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = if (valid) Icons.Default.VerifiedUser else Icons.Default.Warning,
+                                                contentDescription = null,
+                                                tint = if (valid) StatusPassed else StatusFailed,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = stringResource(
+                                                    if (valid) R.string.report_integrity_ok
+                                                    else R.string.report_integrity_failed
+                                                ),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (valid) StatusPassed else StatusFailed,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     } else {
                         SignaturePad(
                             title = stringResource(R.string.report_inspector_sig, audit?.inspectorName.orEmpty()),
+                            initialEncodedSignature = inspectorSignature,
                             onSignatureCaptured = { signature ->
                                 inspectorSignature = signature.encode()
                                 inspectorSigned = inspectorSignature.isNotEmpty()
@@ -463,6 +550,7 @@ fun ReportScreen(
 
                         SignaturePad(
                             title = stringResource(R.string.report_manager_sig),
+                            initialEncodedSignature = managerSignature,
                             onSignatureCaptured = { signature ->
                                 managerSignature = signature.encode()
                                 managerSigned = managerSignature.isNotEmpty()
@@ -538,7 +626,11 @@ fun ReportScreen(
                             Intent.createChooser(shareIntent, context.getString(R.string.report_json_share))
                         )
                     } catch (_: Exception) {
-                        Toast.makeText(context, "JSON konnte nicht geteilt werden", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.report_json_share_error),
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                     showJsonDialog = false
                 }) {

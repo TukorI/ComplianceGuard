@@ -1,15 +1,16 @@
 package com.example.ui.components
 
 import android.util.Base64
+import android.view.MotionEvent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -17,11 +18,12 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.pointerInteropFilter
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.example.R
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.charset.StandardCharsets
@@ -79,13 +81,18 @@ data class SignatureData(val strokes: List<SignatureStroke>) {
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun SignaturePad(
     title: String,
+    initialEncodedSignature: String = "",
     onSignatureCaptured: (SignatureData) -> Unit,
     onClear: () -> Unit
 ) {
-    var strokes by remember { mutableStateOf<List<SignatureStroke>>(emptyList()) }
+    val hostView = LocalView.current
+    var strokes by remember(initialEncodedSignature.isEmpty()) {
+        mutableStateOf(SignatureData.decode(initialEncodedSignature)?.strokes.orEmpty())
+    }
     var currentStroke by remember { mutableStateOf<List<SignaturePoint>>(emptyList()) }
     val inkColor = MaterialTheme.colorScheme.onSurface
     val guideColor = MaterialTheme.colorScheme.outlineVariant
@@ -106,33 +113,41 @@ fun SignaturePad(
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .border(1.dp, borderColor, RoundedCornerShape(12.dp))
-                .pointerInput(Unit) {
-                    detectDragGestures(
-                        onDragStart = { offset ->
-                            currentStroke = listOf(SignaturePoint(offset.x, offset.y))
-                        },
-                        onDrag = { change, _ ->
-                            change.consume()
-                            currentStroke = currentStroke + SignaturePoint(change.position.x, change.position.y)
-                        },
-                        onDragEnd = {
+                .pointerInteropFilter { event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            hostView.parent?.requestDisallowInterceptTouchEvent(true)
+                            currentStroke = listOf(SignaturePoint(event.x, event.y))
+                            true
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            hostView.parent?.requestDisallowInterceptTouchEvent(true)
+                            currentStroke = currentStroke + SignaturePoint(event.x, event.y)
+                            true
+                        }
+                        MotionEvent.ACTION_UP -> {
+                            hostView.parent?.requestDisallowInterceptTouchEvent(false)
                             if (currentStroke.isNotEmpty()) {
                                 val capturedStrokes = strokes + SignatureStroke(currentStroke)
                                 strokes = capturedStrokes
                                 currentStroke = emptyList()
                                 onSignatureCaptured(SignatureData(capturedStrokes))
                             }
-                        },
-                        onDragCancel = {
-                            currentStroke = emptyList()
+                            true
                         }
-                    )
+                        MotionEvent.ACTION_CANCEL -> {
+                            hostView.parent?.requestDisallowInterceptTouchEvent(false)
+                            currentStroke = emptyList()
+                            true
+                        }
+                        else -> false
+                    }
                 },
             contentAlignment = Alignment.Center
         ) {
             if (isEmpty) {
                 Text(
-                    text = "Hier unterschreiben",
+                    text = stringResource(R.string.signature_placeholder),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
                 )
@@ -183,7 +198,7 @@ fun SignaturePad(
                 },
                 enabled = !isEmpty
             ) {
-                Text("Unterschrift löschen")
+                Text(stringResource(R.string.signature_clear))
             }
         }
     }
@@ -198,7 +213,6 @@ fun SignaturePreview(
     val inkColor = MaterialTheme.colorScheme.onSurface
     val guideColor = MaterialTheme.colorScheme.outlineVariant
     val borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
 
     Column(
         modifier = Modifier
@@ -213,13 +227,12 @@ fun SignaturePreview(
                 .height(110.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                .border(1.dp, borderColor, RoundedCornerShape(12.dp))
-                .onSizeChanged { canvasSize = it },
+                .border(1.dp, borderColor, RoundedCornerShape(12.dp)),
             contentAlignment = Alignment.Center
         ) {
             if (signature == null) {
                 Text(
-                    text = "Keine gespeicherte Signatur vorhanden",
+                    text = stringResource(R.string.signature_empty),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

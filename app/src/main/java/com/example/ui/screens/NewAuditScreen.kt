@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -63,12 +64,12 @@ fun NewAuditScreen(
     ) -> Unit
 ) {
     val context = LocalContext.current
-    var title by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf(ComplianceLabels.supportedCategories.first()) }
-    var selectedTemplateId by remember { mutableStateOf<String?>(null) }
-    var inspector by remember { mutableStateOf("") }
-    var company by remember { mutableStateOf("") }
-    var location by remember { mutableStateOf("") }
+    var title by rememberSaveable { mutableStateOf("") }
+    var selectedCategory by rememberSaveable { mutableStateOf(ComplianceLabels.supportedCategories.first()) }
+    var selectedTemplateId by rememberSaveable { mutableStateOf<String?>(null) }
+    var inspector by rememberSaveable { mutableStateOf("") }
+    var company by rememberSaveable { mutableStateOf("") }
+    var location by rememberSaveable { mutableStateOf("") }
     var categoryExpanded by remember { mutableStateOf(false) }
     var templateExpanded by remember { mutableStateOf(false) }
 
@@ -220,6 +221,12 @@ fun NewAuditScreen(
             }
 
             // Template JSON import / export row for offline team sharing
+            Text(
+                text = stringResource(R.string.new_audit_templates_section),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.SemiBold
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -229,7 +236,11 @@ fun NewAuditScreen(
                         try {
                             importTemplatesLauncher.launch(arrayOf("application/json", "text/plain"))
                         } catch (_: Exception) {
-                            Toast.makeText(context, "Dateidialog konnte nicht geöffnet werden", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.file_dialog_error),
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     },
                     modifier = Modifier
@@ -246,7 +257,11 @@ fun NewAuditScreen(
                         try {
                             exportTemplatesLauncher.launch("ComplianceGuard_Vorlagen.json")
                         } catch (_: Exception) {
-                            Toast.makeText(context, "Speicherdialog konnte nicht geöffnet werden", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.save_dialog_error),
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     },
                     enabled = customTemplates.isNotEmpty(),
@@ -305,8 +320,8 @@ fun NewAuditScreen(
                         onSubmit(
                             title.trim(),
                             selectedCategory,
-                            inspector.trim().ifBlank { "Nicht angegeben" },
-                            company.trim().ifBlank { "Nicht angegeben" },
+                            inspector.trim(),
+                            company.trim(),
                             location.trim(),
                             selectedTemplateId
                         )

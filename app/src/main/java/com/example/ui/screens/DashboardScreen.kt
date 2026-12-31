@@ -27,9 +27,12 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -42,6 +45,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -54,11 +58,17 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private const val STATUS_FILTER_ALL = "ALL"
+private const val STATUS_FILTER_OPEN = "OPEN"
+private const val STATUS_FILTER_COMPLETED = "COMPLETED"
+private const val STATUS_FILTER_DEFECTS = "DEFECTS"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
     audits: List<AuditEntity>,
     openDefectsCount: Int = 0,
+    failedAuditIds: Set<Long> = emptySet(),
     isDarkTheme: Boolean,
     onToggleDarkTheme: () -> Unit,
     onNewAuditClick: () -> Unit,
@@ -73,23 +83,37 @@ fun DashboardScreen(
     onOpenBusinessSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedCategoryFilter by remember { mutableStateOf("Alle") }
-    var selectedStatusFilter by remember { mutableStateOf("Alle") }
-    var showAnalytics by remember { mutableStateOf(false) }
-    var showBackupDialog by remember { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedCategoryFilter by rememberSaveable { mutableStateOf("Alle") }
+    var selectedStatusFilter by rememberSaveable { mutableStateOf(STATUS_FILTER_ALL) }
+    var showAnalytics by rememberSaveable { mutableStateOf(false) }
+    var showBackupDialog by rememberSaveable { mutableStateOf(false) }
     var auditToDelete by remember { mutableStateOf<AuditEntity?>(null) }
     var importJsonText by remember { mutableStateOf("") }
     var exportPassword by remember { mutableStateOf("") }
+    var exportPasswordConfirm by remember { mutableStateOf("") }
+    var showExportPassword by remember { mutableStateOf(false) }
     var pendingEncryptedImportUri by remember { mutableStateOf<Uri?>(null) }
     var importPassword by remember { mutableStateOf("") }
+    var showImportPassword by remember { mutableStateOf(false) }
 
     val zipExportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
         if (uri != null) {
+            onExportZipBackup(uri, "")
+            exportPassword = ""
+            exportPasswordConfirm = ""
+        }
+    }
+
+    val encryptedExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null) {
             onExportZipBackup(uri, exportPassword)
             exportPassword = ""
+            exportPasswordConfirm = ""
         }
     }
 
@@ -99,24 +123,32 @@ fun DashboardScreen(
         if (uri != null) {
             onImportZipBackup(uri, "") { encryptedUri ->
                 importPassword = ""
+                showImportPassword = false
                 pendingEncryptedImportUri = encryptedUri
             }
         }
     }
 
     val categories = remember { listOf("Alle") + ComplianceLabels.supportedCategories }
-    val statusFilters = remember { listOf("Alle", "Offen", "Abgeschlossen", "Mit Mängeln") }
+    val statusFilters = remember {
+        listOf(
+            STATUS_FILTER_ALL to R.string.dashboard_filter_all,
+            STATUS_FILTER_OPEN to R.string.dashboard_filter_open,
+            STATUS_FILTER_COMPLETED to R.string.dashboard_filter_completed,
+            STATUS_FILTER_DEFECTS to R.string.dashboard_filter_with_defects
+        )
+    }
 
-    val filteredAudits = remember(audits, searchQuery, selectedCategoryFilter, selectedStatusFilter) {
+    val filteredAudits = remember(audits, failedAuditIds, searchQuery, selectedCategoryFilter, selectedStatusFilter) {
         audits.filter { audit ->
             val matchesSearch = audit.title.contains(searchQuery, ignoreCase = true) ||
                 audit.companyName.contains(searchQuery, ignoreCase = true) ||
                 audit.inspectorName.contains(searchQuery, ignoreCase = true)
             val matchesCategory = selectedCategoryFilter == "Alle" || audit.category == selectedCategoryFilter
             val matchesStatus = when (selectedStatusFilter) {
-                "Offen" -> !audit.isLocked()
-                "Abgeschlossen" -> audit.isLocked()
-                "Mit Mängeln" -> audit.complianceScore < 100
+                STATUS_FILTER_OPEN -> !audit.isLocked()
+                STATUS_FILTER_COMPLETED -> audit.isLocked()
+                STATUS_FILTER_DEFECTS -> audit.id in failedAuditIds
                 else -> true
             }
             matchesSearch && matchesCategory && matchesStatus
@@ -209,12 +241,26 @@ fun DashboardScreen(
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                         )
                         Spacer(modifier = Modifier.height(12.dp))
+                        val assessedAudits = audits.filter { it.hasAssessedScore() }
+                        val avgLabel = if (assessedAudits.isNotEmpty()) {
+                            "${assessedAudits.map { it.complianceScore }.average().toInt()} %"
+                        } else {
+                            "—"
+                        }
+                        val lockedCount = audits.count { it.isLocked() }
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            StatBadge(label = "Audits", value = "${audits.size}")
-                            val avgScore = if (audits.isNotEmpty()) audits.map { it.complianceScore }.average().toInt() else 100
-                            StatBadge(label = "Ø Score", value = "$avgScore %")
-                            val lockedCount = audits.count { it.isLocked() }
-                            StatBadge(label = "Abgeschlossen", value = "$lockedCount")
+                            StatBadge(
+                                label = stringResource(R.string.dashboard_stat_audits),
+                                value = "${audits.size}"
+                            )
+                            StatBadge(
+                                label = stringResource(R.string.dashboard_stat_avg_score),
+                                value = avgLabel
+                            )
+                            StatBadge(
+                                label = stringResource(R.string.dashboard_stat_completed),
+                                value = "$lockedCount"
+                            )
                         }
                     }
                 }
@@ -249,20 +295,20 @@ fun DashboardScreen(
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column {
                                     Text(
-                                        text = "$openDefectsCount offene Mängel prüfen",
+                                        text = stringResource(R.string.dashboard_open_defects_title, openDefectsCount),
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onErrorContainer
                                     )
                                     Text(
-                                        text = "Nach Frist sortiert anzeigen",
+                                        text = stringResource(R.string.dashboard_open_defects_subtitle),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
                                     )
                                 }
                             }
                             Text(
-                                text = "Ansehen",
+                                text = stringResource(R.string.dashboard_open_defects_action),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onErrorContainer
@@ -287,11 +333,11 @@ fun DashboardScreen(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(statusFilters) { status ->
+                        items(statusFilters) { (key, labelRes) ->
                             FilterChip(
-                                selected = selectedStatusFilter == status,
-                                onClick = { selectedStatusFilter = status },
-                                label = { Text(status) }
+                                selected = selectedStatusFilter == key,
+                                onClick = { selectedStatusFilter = key },
+                                label = { Text(stringResource(labelRes)) }
                             )
                         }
                     }
@@ -314,12 +360,12 @@ fun DashboardScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "Audits (${filteredAudits.size})",
+                        stringResource(R.string.dashboard_section_count, filteredAudits.size),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     TextButton(onClick = { showAnalytics = true }) {
-                        Text("Statistik")
+                        Text(stringResource(R.string.action_statistics))
                     }
                 }
             }
@@ -341,7 +387,8 @@ fun DashboardScreen(
                             )
                             Spacer(modifier = Modifier.height(12.dp))
                             Text(
-                                if (audits.isEmpty()) stringResource(R.string.dashboard_empty_title) else stringResource(R.string.dashboard_empty_filtered),
+                                if (audits.isEmpty()) stringResource(R.string.dashboard_empty_title)
+                                else stringResource(R.string.dashboard_empty_filtered),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.outline
                             )
@@ -377,7 +424,7 @@ fun DashboardScreen(
                 .filter { it.isNotBlank() && it != "Nicht angegeben" }
                 .distinctBy { it.lowercase() }
         }
-        var selectedCompany by remember { mutableStateOf("Alle") }
+        var selectedCompany by rememberSaveable { mutableStateOf("Alle") }
         val scopedAudits = remember(audits, selectedCompany) {
             val filtered = if (selectedCompany == "Alle") {
                 audits
@@ -386,13 +433,19 @@ fun DashboardScreen(
             }
             filtered.sortedBy { it.createdAt }
         }
+        val assessedAudits = remember(scopedAudits) { scopedAudits.filter { it.hasAssessedScore() } }
         val total = scopedAudits.size
-        val avgScore = if (total > 0) scopedAudits.map { it.complianceScore }.average().toInt() else 100
-        val criticalCount = scopedAudits.count { it.complianceScore < 60 }
-        val goodCount = scopedAudits.count { it.complianceScore >= 85 }
+        val unassessedCount = total - assessedAudits.size
+        val avgScore = if (assessedAudits.isNotEmpty()) {
+            assessedAudits.map { it.complianceScore }.average().toInt()
+        } else {
+            null
+        }
+        val criticalCount = assessedAudits.count { it.complianceScore < 60 }
+        val goodCount = assessedAudits.count { it.complianceScore >= 85 }
         val lockedCount = scopedAudits.count { it.isLocked() }
-        val trendDelta = if (scopedAudits.size >= 2) {
-            scopedAudits.last().complianceScore - scopedAudits.first().complianceScore
+        val trendDelta = if (assessedAudits.size >= 2) {
+            assessedAudits.last().complianceScore - assessedAudits.first().complianceScore
         } else {
             null
         }
@@ -444,9 +497,9 @@ fun DashboardScreen(
                         }
                     }
 
-                    if (scopedAudits.size >= 2) {
+                    if (assessedAudits.size >= 2) {
                         ScoreTrendChart(
-                            scores = scopedAudits.map { it.complianceScore },
+                            scores = assessedAudits.map { it.complianceScore },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(120.dp)
@@ -466,13 +519,30 @@ fun DashboardScreen(
                         }
                     }
 
-                    Text("Audits: $total  •  Abgeschlossen: $lockedCount", fontWeight = FontWeight.Bold)
-                    Text("Durchschnittlicher Score: $avgScore %")
-                    Text("Gut (≥ 85 %): $goodCount  •  Kritisch (< 60 %): $criticalCount")
-                    LinearProgressIndicator(
-                        progress = { avgScore / 100f },
-                        modifier = Modifier.fillMaxWidth().height(8.dp)
+                    Text(
+                        stringResource(R.string.analytics_summary_counts, total, lockedCount),
+                        fontWeight = FontWeight.Bold
                     )
+                    Text(
+                        stringResource(
+                            R.string.analytics_avg_score,
+                            avgScore?.let { "$it %" } ?: "—"
+                        )
+                    )
+                    Text(stringResource(R.string.analytics_good_critical, goodCount, criticalCount))
+                    if (unassessedCount > 0) {
+                        Text(
+                            stringResource(R.string.analytics_unassessed_count, unassessedCount),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (avgScore != null) {
+                        LinearProgressIndicator(
+                            progress = { avgScore / 100f },
+                            modifier = Modifier.fillMaxWidth().height(8.dp)
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -487,9 +557,9 @@ fun DashboardScreen(
         val target = auditToDelete!!
         AlertDialog(
             onDismissRequest = { auditToDelete = null },
-            title = { Text("Audit löschen?") },
+            title = { Text(stringResource(R.string.dashboard_delete_title)) },
             text = {
-                Text("Möchten Sie „${target.title}“ inklusive aller Prüfpunkte dauerhaft löschen?")
+                Text(stringResource(R.string.dashboard_delete_body, target.title))
             },
             confirmButton = {
                 Button(
@@ -516,6 +586,7 @@ fun DashboardScreen(
             onDismissRequest = {
                 pendingEncryptedImportUri = null
                 importPassword = ""
+                showImportPassword = false
             },
             title = { Text(stringResource(R.string.backup_decrypt_title)) },
             text = {
@@ -528,8 +599,21 @@ fun DashboardScreen(
                     OutlinedTextField(
                         value = importPassword,
                         onValueChange = { importPassword = it },
-                        label = { Text("Passwort") },
-                        visualTransformation = PasswordVisualTransformation(),
+                        label = { Text(stringResource(R.string.backup_password_simple_label)) },
+                        visualTransformation = if (showImportPassword) VisualTransformation.None
+                        else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showImportPassword = !showImportPassword }) {
+                                Icon(
+                                    imageVector = if (showImportPassword) Icons.Default.VisibilityOff
+                                    else Icons.Default.Visibility,
+                                    contentDescription = stringResource(
+                                        if (showImportPassword) R.string.backup_password_hide
+                                        else R.string.backup_password_show
+                                    )
+                                )
+                            }
+                        },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -543,6 +627,7 @@ fun DashboardScreen(
                         val pwd = importPassword
                         pendingEncryptedImportUri = null
                         importPassword = ""
+                        showImportPassword = false
                         onImportZipBackup(encryptedUri, pwd) { retryUri ->
                             pendingEncryptedImportUri = retryUri
                         }
@@ -556,6 +641,7 @@ fun DashboardScreen(
                 TextButton(onClick = {
                     pendingEncryptedImportUri = null
                     importPassword = ""
+                    showImportPassword = false
                 }) {
                     Text(stringResource(R.string.action_cancel))
                 }
@@ -564,13 +650,15 @@ fun DashboardScreen(
     }
 
     if (showBackupDialog) {
+        val hasPassword = exportPassword.isNotBlank()
+        val passwordsMismatch = hasPassword && exportPassword != exportPasswordConfirm
         AlertDialog(
             onDismissRequest = { showBackupDialog = false },
             title = { Text(stringResource(R.string.action_backup)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Das ZIP-Backup sichert alle Audits, Checklisten, Signaturen, Beweisfotos sowie Ihr Firmen-Branding. Optional mit AES-256-Passwortschutz.",
+                        stringResource(R.string.backup_dialog_desc),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -579,39 +667,77 @@ fun DashboardScreen(
                         onValueChange = { exportPassword = it },
                         label = { Text(stringResource(R.string.backup_password_label)) },
                         placeholder = { Text(stringResource(R.string.backup_password_placeholder)) },
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (showExportPassword) VisualTransformation.None
+                        else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showExportPassword = !showExportPassword }) {
+                                Icon(
+                                    imageVector = if (showExportPassword) Icons.Default.VisibilityOff
+                                    else Icons.Default.Visibility,
+                                    contentDescription = stringResource(
+                                        if (showExportPassword) R.string.backup_password_hide
+                                        else R.string.backup_password_show
+                                    )
+                                )
+                            }
+                        },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("backup_export_password_input")
                     )
+                    if (exportPassword.isNotEmpty()) {
+                        OutlinedTextField(
+                            value = exportPasswordConfirm,
+                            onValueChange = { exportPasswordConfirm = it },
+                            label = { Text(stringResource(R.string.backup_password_confirm_label)) },
+                            visualTransformation = if (showExportPassword) VisualTransformation.None
+                            else PasswordVisualTransformation(),
+                            isError = passwordsMismatch,
+                            supportingText = if (passwordsMismatch) {
+                                { Text(stringResource(R.string.backup_password_mismatch)) }
+                            } else {
+                                null
+                            },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("backup_export_password_confirm_input")
+                        )
+                    }
                     Button(
                         onClick = {
                             try {
-                                val fileName = if (exportPassword.isNotBlank()) {
-                                    "ComplianceGuard_Backup_Encrypted.zip"
+                                if (hasPassword) {
+                                    encryptedExportLauncher.launch("ComplianceGuard_Backup.cgbackup")
                                 } else {
-                                    "ComplianceGuard_Backup.zip"
+                                    zipExportLauncher.launch("ComplianceGuard_Backup.zip")
                                 }
-                                zipExportLauncher.launch(fileName)
                                 showBackupDialog = false
                             } catch (_: Exception) {
-                                Toast.makeText(context, "Speicherdialog konnte nicht geöffnet werden", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.save_dialog_error),
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
                         },
-                        modifier = Modifier.fillMaxWidth().testTag("backup_export_zip_button")
+                        enabled = !passwordsMismatch,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("backup_export_zip_button")
                     ) {
                         Icon(
-                            if (exportPassword.isNotBlank()) Icons.Default.Lock else Icons.Default.FolderZip,
+                            if (hasPassword) Icons.Default.Lock else Icons.Default.FolderZip,
                             contentDescription = null
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            if (exportPassword.isNotBlank()) {
-                                "Verschlüsseltes Backup speichern"
-                            } else {
-                                "ZIP-Backup speichern (inkl. Fotos)"
-                            }
+                            stringResource(
+                                if (hasPassword) R.string.backup_save_encrypted
+                                else R.string.backup_save_zip
+                            )
                         )
                     }
                     OutlinedButton(
@@ -620,14 +746,21 @@ fun DashboardScreen(
                                 zipImportLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
                                 showBackupDialog = false
                             } catch (_: Exception) {
-                                Toast.makeText(context, "Dateidialog konnte nicht geöffnet werden", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.file_dialog_error),
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
                         },
-                        modifier = Modifier.fillMaxWidth().testTag("backup_import_zip_button")
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("backup_import_zip_button")
                     ) {
                         Icon(Icons.Default.FolderZip, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("ZIP-Backup wiederherstellen")
+                        Text(stringResource(R.string.backup_restore_zip))
                     }
                     HorizontalDivider()
                     TextButton(
@@ -639,13 +772,13 @@ fun DashboardScreen(
                     ) {
                         Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Nur Textdaten als JSON teilen")
+                        Text(stringResource(R.string.backup_share_json))
                     }
-                    Text("JSON direkt einfügen (optional):", style = MaterialTheme.typography.labelMedium)
+                    Text(stringResource(R.string.backup_paste_json_label), style = MaterialTheme.typography.labelMedium)
                     OutlinedTextField(
                         value = importJsonText,
                         onValueChange = { importJsonText = it },
-                        placeholder = { Text("JSON-Inhalt hier einfügen…") },
+                        placeholder = { Text(stringResource(R.string.backup_paste_json_placeholder)) },
                         modifier = Modifier.fillMaxWidth().height(84.dp),
                         maxLines = 4
                     )
@@ -662,7 +795,7 @@ fun DashboardScreen(
                     },
                     enabled = importJsonText.isNotBlank()
                 ) {
-                    Text("JSON importieren")
+                    Text(stringResource(R.string.backup_import_json_action))
                 }
             },
             dismissButton = {
@@ -697,7 +830,6 @@ private fun ScoreTrendChart(
             val w = size.width
             val h = size.height
 
-            // Reference guide lines at 85% and 60%
             val y85 = h * (1f - 0.85f)
             val y60 = h * (1f - 0.60f)
             drawLine(color = gridColor, start = Offset(0f, y85), end = Offset(w, y85), strokeWidth = 1.dp.toPx())
@@ -756,16 +888,21 @@ fun AuditCard(
     onFollowUp: () -> Unit,
     onDelete: () -> Unit = {}
 ) {
-    val dateFormat = remember { SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.GERMANY) }
+    val dateFormat = remember { SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()) }
     val dateStr = dateFormat.format(Date(audit.createdAt))
+    val hasScore = audit.hasAssessedScore()
 
     val scoreColor = when {
+        !hasScore -> MaterialTheme.colorScheme.onSurfaceVariant
         audit.complianceScore >= 85 -> StatusPassed
         audit.complianceScore >= 60 -> StatusWarning
         else -> StatusFailed
     }
 
     val isLocked = audit.isLocked()
+    val inspectorDisplay = audit.inspectorName.ifBlank {
+        stringResource(R.string.dashboard_card_inspector_fallback)
+    }
 
     Card(
         modifier = Modifier
@@ -810,13 +947,13 @@ fun AuditCard(
                             ) {
                                 Icon(
                                     Icons.Default.Lock,
-                                    contentDescription = "Gesperrt",
+                                    contentDescription = stringResource(R.string.detail_locked_icon),
                                     modifier = Modifier.size(12.dp),
                                     tint = MaterialTheme.colorScheme.onTertiaryContainer
                                 )
                                 Spacer(modifier = Modifier.width(3.dp))
                                 Text(
-                                    "Gesperrt",
+                                    stringResource(R.string.detail_locked_icon),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer
                                 )
@@ -826,10 +963,12 @@ fun AuditCard(
 
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = scoreColor.copy(alpha = 0.14f)
+                        color = if (hasScore) scoreColor.copy(alpha = 0.14f)
+                        else MaterialTheme.colorScheme.surfaceVariant
                     ) {
                         Text(
-                            text = "${audit.complianceScore} %",
+                            text = if (hasScore) "${audit.complianceScore} %"
+                            else stringResource(R.string.dashboard_card_score_unassessed),
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
@@ -858,13 +997,13 @@ fun AuditCard(
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = audit.companyName.ifBlank { "Unternehmensprüfung" },
+                    text = audit.companyName.ifBlank { stringResource(R.string.dashboard_card_company_fallback) },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Text(
-                    text = "Prüfer: ${audit.inspectorName}",
+                    text = stringResource(R.string.dashboard_card_inspector, inspectorDisplay),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -907,12 +1046,12 @@ fun AuditCard(
                     TextButton(onClick = onFollowUp) {
                         Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Folgeprüfung", fontSize = 12.sp)
+                        Text(stringResource(R.string.dashboard_card_follow_up), fontSize = 12.sp)
                     }
                     IconButton(onClick = onDelete) {
                         Icon(
                             Icons.Default.Delete,
-                            contentDescription = "Audit löschen",
+                            contentDescription = stringResource(R.string.dashboard_card_delete),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )

@@ -16,31 +16,76 @@
     <string name="action_export_templates">Exportieren</string>
     <string name="action_delete_template">Vorlage löschen</string>
 
+    <string name="file_dialog_error">Dateidialog konnte nicht geöffnet werden</string>
+    <string name="save_dialog_error">Speicherdialog konnte nicht geöffnet werden</string>
+    <string name="unknown_error">Unbekannter Fehler</string>
+
+    <!-- Dashboard -->
     <string name="dashboard_hero_title">Strukturierte Betriebsprüfung</string>
     <string name="dashboard_hero_subtitle">Checklisten, Foto-Markierung, digitale Signaturen, PDF-Berichte und verschlüsseltes ZIP-Backup — 100 % lokal auf Ihrem Gerät.</string>
     <string name="dashboard_search_placeholder">Audit, Firma oder Prüfer suchen…</string>
     <string name="dashboard_empty_title">Noch keine Audits angelegt</string>
     <string name="dashboard_empty_filtered">Keine passenden Audits gefunden</string>
     <string name="dashboard_start_first">Erstes Audit starten</string>
+    <string name="dashboard_stat_audits">Audits</string>
+    <string name="dashboard_stat_avg_score">Ø Score</string>
+    <string name="dashboard_stat_completed">Abgeschlossen</string>
+    <string name="dashboard_open_defects_title">%1$d offene Mängel prüfen</string>
+    <string name="dashboard_open_defects_subtitle">Nach Frist sortiert anzeigen</string>
+    <string name="dashboard_open_defects_action">Ansehen</string>
+    <string name="dashboard_filter_all">Alle</string>
+    <string name="dashboard_filter_open">Offen</string>
+    <string name="dashboard_filter_completed">Abgeschlossen</string>
+    <string name="dashboard_filter_with_defects">Mit Mängeln</string>
+    <string name="dashboard_section_count">Audits (%1$d)</string>
+    <string name="dashboard_delete_title">Audit löschen?</string>
+    <string name="dashboard_delete_body">Möchten Sie „%1$s“ inklusive aller Prüfpunkte dauerhaft löschen?</string>
+    <string name="dashboard_card_company_fallback">Unternehmensprüfung</string>
+    <string name="dashboard_card_inspector">Prüfer: %1$s</string>
+    <string name="dashboard_card_inspector_fallback">—</string>
+    <string name="dashboard_card_score_unassessed">Offen</string>
+    <string name="dashboard_card_follow_up">Folgeprüfung</string>
+    <string name="dashboard_card_delete">Audit löschen</string>
 
+    <!-- New Audit -->
     <string name="new_audit_title">Neues Audit erstellen</string>
     <string name="new_audit_subtitle">Wählen Sie eine Prüfkategorie oder eigene Vorlage. Bisherige Firmen, Prüfer und Standorte werden als Schnellauswahl vorgeschlagen.</string>
     <string name="new_audit_name_label">Audit-Bezeichnung (z. B. Filiale Hauptbahnhof)</string>
     <string name="new_audit_category_label">Prüfkategorie</string>
     <string name="new_audit_template_label">Checklisten-Vorlage (optional)</string>
     <string name="new_audit_default_template">Standard-Checkliste der Kategorie</string>
+    <string name="new_audit_templates_section">Vorlagen-Bibliothek (JSON)</string>
     <string name="new_audit_company_label">Unternehmens- / Objektname</string>
     <string name="new_audit_inspector_label">Name des Prüfers</string>
     <string name="new_audit_location_label">Standort / Adresse (optional)</string>
     <string name="new_audit_submit">Audit starten &amp; Checkliste anlegen</string>
 
+    <!-- Analytics -->
     <string name="analytics_title">Auswertung &amp; Verlauf</string>
     <string name="analytics_all_objects">Alle Objekte</string>
     <string name="analytics_trend_title">Compliance-Score Verlauf</string>
-    <string name="analytics_trend_empty">Mindestens 2 Audits für eine Trendkurve erforderlich.</string>
+    <string name="analytics_trend_empty">Mindestens 2 bewertete Audits für eine Trendkurve erforderlich.</string>
+    <string name="analytics_summary_counts">Audits: %1$d  •  Abgeschlossen: %2$d</string>
+    <string name="analytics_avg_score">Durchschnittlicher Score: %1$s</string>
+    <string name="analytics_good_critical">Gut (≥ 85 %%): %1$d  •  Kritisch (&lt; 60 %%): %2$d</string>
+    <string name="analytics_unassessed_count">Noch nicht bewertet: %1$d</string>
 
+    <!-- Backup -->
+    <string name="backup_dialog_desc">Das Backup sichert alle Audits, Checklisten, Signaturen, Beweisfotos, Vorlagen sowie Ihr Firmen-Branding. Optional mit AES-256-Passwortschutz (.cgbackup).</string>
     <string name="backup_password_label">Backup-Passwort (optional, AES-256)</string>
     <string name="backup_password_placeholder">Leer lassen für unverschlüsselte ZIP-Datei</string>
+    <string name="backup_password_confirm_label">Passwort bestätigen</string>
+    <string name="backup_password_mismatch">Die Passwörter stimmen nicht überein.</string>
+    <string name="backup_password_show">Passwort anzeigen</string>
+    <string name="backup_password_hide">Passwort verbergen</string>
+    <string name="backup_password_simple_label">Passwort</string>
+    <string name="backup_save_encrypted">Verschlüsseltes Backup speichern (.cgbackup)</string>
+    <string name="backup_save_zip">ZIP-Backup speichern (inkl. Fotos)</string>
+    <string name="backup_restore_zip">Backup wiederherstellen (ZIP / .cgbackup)</string>
+    <string name="backup_share_json">Nur Textdaten als JSON teilen</string>
+    <string name="backup_paste_json_label">JSON direkt einfügen (optional):</string>
+    <string name="backup_paste_json_placeholder">JSON-Inhalt hier einfügen…</string>
+    <string name="backup_import_json_action">JSON importieren</string>
     <string name="backup_decrypt_title">Verschlüsseltes Backup entsperren</string>
     <string name="backup_decrypt_hint">Diese Backup-Datei ist mit einem Passwort (AES-256-GCM) geschützt.</string>
     <string name="backup_decrypt_action">Entschlüsseln &amp; importieren</string>
@@ -53,11 +98,16 @@
     <string name="detail_csv_export">CSV-Export</string>
     <string name="detail_csv_share_title">CSV-Datei exportieren</string>
     <string name="detail_csv_share_error">CSV-Datei konnte nicht geteilt werden</string>
+    <string name="detail_csv_header">Frage;Kategorie;Status;Schweregrad;Frist;Notiz</string>
+    <string name="detail_csv_days">%1$d Tage</string>
     <string name="detail_report">Bericht</string>
     <string name="detail_photo_markup">Foto-Markup</string>
     <string name="detail_add_item">Prüfpunkt hinzufügen</string>
+    <string name="detail_edit_item">Prüfpunkt bearbeiten</string>
+    <string name="detail_edit_dialog_title">Prüfpunkt bearbeiten</string>
     <string name="detail_score_title">Compliance-Score</string>
     <string name="detail_score_suffix">%1$d %% Erfüllung</string>
+    <string name="detail_score_unassessed">Noch nicht bewertet</string>
     <string name="detail_checklist_header">Prüfpunkte &amp; Checkliste (%1$d)</string>
     <string name="detail_progress_label">%1$d von %2$d geprüft</string>
     <string name="detail_filter_all">Alle (%1$d)</string>
@@ -73,6 +123,7 @@
     <string name="detail_chip_ok">OK</string>
     <string name="detail_chip_failed">Mangel</string>
     <string name="detail_chip_na">N/V</string>
+    <string name="detail_chip_reset">Offen</string>
     <string name="detail_btn_camera">Foto mit Kamera aufnehmen</string>
     <string name="detail_btn_gallery">Foto aus Galerie wählen</string>
     <string name="detail_btn_dictate">Notiz direkt diktieren</string>
@@ -122,6 +173,12 @@
     <string name="markup_save_finding">Als Mangel in Checkliste speichern</string>
     <string name="markup_save_success">Markiertes Foto als Mangel gespeichert</string>
     <string name="markup_save_error">Befund konnte nicht gespeichert werden</string>
+    <string name="markup_load_error">Foto konnte nicht geladen werden: %1$s</string>
+
+    <!-- Signature Canvas -->
+    <string name="signature_placeholder">Hier mit dem Finger unterschreiben</string>
+    <string name="signature_clear">Löschen</string>
+    <string name="signature_empty">Keine Unterschrift vorhanden</string>
 
     <!-- Report Screen -->
     <string name="report_title">Bericht &amp; PDF-Export</string>
@@ -135,6 +192,7 @@
     <string name="report_inspector_line">Prüfer: %1$s</string>
     <string name="report_location_line">Standort: %1$s</string>
     <string name="report_score_line">Compliance-Score: %1$d %%</string>
+    <string name="report_score_unassessed_line">Compliance-Score: — (offen)</string>
     <string name="report_generate_summary">Zusammenfassung erstellen</string>
     <string name="report_regenerate_summary">Neu erstellen</string>
     <string name="report_generated_toast">Zusammenfassung lokal erstellt</string>
@@ -151,8 +209,16 @@
     <string name="report_signed_at">Signiert am: %1$s</string>
     <string name="report_ready_to_lock">Beide Unterschriften erfasst. Das Audit kann jetzt abgeschlossen werden.</string>
     <string name="report_lock_button">Audit abschließen &amp; sperren</string>
+    <string name="report_verify_integrity">Integrität prüfen</string>
+    <string name="report_integrity_ok">Prüfsumme gültig: Bericht und Beweisfotos sind unverändert.</string>
+    <string name="report_integrity_failed">Warnung: Prüfsumme weicht ab (Inhalt oder Beweisfoto geändert bzw. fehlend).</string>
+    <string name="report_pdf_error">PDF-Export fehlgeschlagen: %1$s</string>
+    <string name="report_share_error">Bericht konnte nicht geteilt werden</string>
+    <string name="report_share_subject">Audit-Bericht: %1$s</string>
+    <string name="report_share_pdf_subject">ComplianceGuard Bericht: %1$s</string>
     <string name="report_json_dialog_title">Audit-Export (JSON)</string>
     <string name="report_json_share">JSON teilen</string>
+    <string name="report_json_share_error">JSON konnte nicht geteilt werden</string>
 
     <!-- Defects Overview Screen -->
     <string name="defects_title">Offene Mängel &amp; Fristen</string>
@@ -168,27 +234,69 @@
     <string name="settings_biometric_available">Optional: Schützt die App beim Start per Fingerabdruck, Gesichtserkennung oder Geräte-PIN.</string>
     <string name="settings_biometric_not_configured">Optional (aktuell keine Sperrmethode auf diesem Gerät eingerichtet).</string>
     <string name="settings_biometric_unavailable">Auf diesem Gerät nicht verfügbar – die App startet ohne Sperre.</string>
+    <string name="settings_biometric_setup_hint">Sperre vorgemerkt – bitte zuerst PIN oder Biometrie in den Geräteeinstellungen einrichten.</string>
     <string name="settings_biometric_lock_now">App jetzt sperren (Sperre testen)</string>
     <string name="settings_reminders_title">Frist-Erinnerungen (lokal)</string>
     <string name="settings_reminders_desc">Optional: Informiert beim App-Start einmal täglich über überfällige oder in 3 Tagen fällige Mängel – ohne Cloud-Dienst.</string>
+    <string name="settings_reminders_enabled_toast">Frist-Erinnerungen aktiviert</string>
+    <string name="settings_reminders_denied_toast">Ohne Benachrichtigungsberechtigung können keine Erinnerungen angezeigt werden</string>
     <string name="settings_reminders_test">Erinnerung jetzt prüfen</string>
     <string name="settings_branding_title">Firmen-Branding (PDF-Export)</string>
     <string name="settings_branding_subtitle">Erscheint automatisch in neuen PDF-Berichten.</string>
     <string name="settings_branding_company_label">Firmenname in der PDF-Kopfzeile</string>
+    <string name="settings_branding_company_placeholder">z. B. Mustermann Prüfservice GmbH</string>
     <string name="settings_branding_footer_label">Eigene PDF-Fußzeile (optional)</string>
+    <string name="settings_branding_footer_placeholder">z. B. Internes Dokument • info@firma.de</string>
     <string name="settings_branding_pick_logo">Firmenlogo wählen</string>
     <string name="settings_branding_change_logo">Logo ändern</string>
     <string name="settings_branding_remove_logo">Logo entfernen</string>
     <string name="settings_branding_save">Branding speichern</string>
+    <string name="settings_branding_saved_toast">Branding gespeichert</string>
+    <string name="settings_logo_saved_toast">Firmenlogo gespeichert</string>
+    <string name="settings_logo_error_toast">Logo konnte nicht geladen werden</string>
+    <string name="settings_logo_removed_toast">Logo entfernt</string>
     <string name="settings_foss_title">Open Source &amp; B2B-Anpassung</string>
     <string name="settings_foss_subtitle">MIT-Lizenz • Alle Funktionen lokal ohne Bezahlschranke</string>
     <string name="settings_foss_body">ComplianceGuard ist 100 % lokal, quelloffen (MIT) und frei von Tracking, Werbung oder In-App-Abos. Für Betriebe mit eigenen Pflicht-Checklisten oder White-Label-Branding kann eine Projektanfrage geteilt werden.</string>
     <string name="settings_foss_inquiry_btn">Anfrage-Vorlage für Pilot / White-Label teilen</string>
+    <string name="settings_foss_inquiry_subject">Anfrage ComplianceGuard White-Label / B2B</string>
+    <string name="settings_foss_inquiry_chooser">B2B-Anfrage senden</string>
+    <string name="settings_foss_inquiry_body">Anfrage zu ComplianceGuard (Pilot / White-Label / Team-Anpassung)\n\nUnternehmen: %1$s\nAnzahl Prüfer: \nBranche / Anwendungsfall: \nGewünschte Funktionen (z. B. Branding, Checklisten, Support): </string>
+    <string name="settings_foss_inquiry_error">Anfrage konnte nicht geteilt werden</string>
     <string name="settings_legal_title">Rechtliches &amp; Datenschutz (100 % lokal)</string>
+    <string name="settings_legal_1">• Dokumentationswerkzeug: ComplianceGuard unterstützt bei strukturierten Prüfungen und ersetzt keine Rechtsberatung oder amtliche Zertifizierung.</string>
+    <string name="settings_legal_2">• Rein lokal &amp; offline: Audits, Checklisten, Fotos, Signaturen, Vorlagen und Ihr optionales Firmenlogo bleiben ausschließlich lokal auf dem Gerät. Es besteht keine Internetberechtigung und keine Cloud-Übertragung.</string>
+    <string name="settings_legal_3">• Manuelle Exporte: Daten verlassen das Gerät nur, wenn Sie selbst einen PDF-, CSV-, JSON- oder ZIP-Export teilen.</string>
+    <string name="settings_legal_4">• Vor dem kommerziellen Einsatz: Ergänzen Sie Ihr Impressum sowie eine eigene Datenschutzerklärung für Ihren Betrieb.</string>
     <string name="settings_support_title">Projekt unterstützen</string>
     <string name="settings_support_desc">Freiwillige Unterstützung via Buy Me a Coffee.</string>
     <string name="settings_support_btn">Unterstützen</string>
+    <string name="settings_link_error">Link konnte nicht geöffnet werden</string>
+
+    <!-- Lock Screen & Toasts -->
     <string name="lock_screen_title">ComplianceGuard ist gesperrt</string>
     <string name="lock_screen_hint">Bitte entsperren Sie die App mit Fingerabdruck, Face Unlock oder Geräte-PIN.</string>
     <string name="lock_screen_btn">Entsperren</string>
+    <string name="auth_failed_retry">Authentifizierung nicht erkannt. Bitte erneut versuchen.</string>
+    <string name="toast_audit_deleted">Audit gelöscht</string>
+    <string name="toast_backup_saved">Backup gespeichert (%1$d Fotos)%2$s</string>
+    <string name="toast_backup_encrypted_suffix"> (AES-256 verschlüsselt)</string>
+    <string name="toast_backup_export_failed">Backup-Export fehlgeschlagen: %1$s</string>
+    <string name="toast_backup_restored">Wiederhergestellt: %1$d Audits, %2$d Fotos, %3$d Vorlagen (%4$d Duplikate übersprungen)</string>
+    <string name="toast_backup_wrong_password">Falsches Backup-Passwort</string>
+    <string name="toast_backup_import_failed">Backup-Import fehlgeschlagen: %1$s</string>
+    <string name="toast_backup_share_title">Datenbank-Backup teilen</string>
+    <string name="toast_backup_share_error">Backup konnte nicht geteilt werden</string>
+    <string name="toast_json_backup_imported">Importiert: %1$d Audits (%2$d Duplikate übersprungen)</string>
+    <string name="toast_json_backup_failed">Fehler beim Importieren</string>
+    <string name="toast_reminder_sent">Erinnerung gesendet</string>
+    <string name="toast_reminder_disabled">Benachrichtigungen sind deaktiviert</string>
+    <string name="toast_template_deleted">Vorlage gelöscht</string>
+    <string name="toast_templates_exported">%1$d Vorlagen exportiert</string>
+    <string name="toast_templates_export_failed">Export fehlgeschlagen: %1$s</string>
+    <string name="toast_templates_imported">%1$d neue Vorlagen importiert</string>
+    <string name="toast_templates_none_new">Alle Vorlagen sind bereits vorhanden</string>
+    <string name="toast_templates_import_failed">Import fehlgeschlagen: %1$s</string>
+    <string name="toast_audit_locked_ok">Audit abgeschlossen &amp; gesperrt!</string>
+    <string name="toast_audit_lock_failed">Audit konnte nicht abgeschlossen werden</string>
 </resources>

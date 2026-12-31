@@ -55,7 +55,15 @@ class AuditRepository(private val auditDao: AuditDao) {
     suspend fun updateItem(item: ChecklistItemEntity) = auditDao.updateItem(item)
 
     suspend fun updateItemIfUnlocked(item: ChecklistItemEntity): Boolean =
-        auditDao.updateItemIfUnlocked(item.id, item.status, item.notes, item.photoUri) == 1
+        auditDao.updateItemIfUnlocked(item.id, item.status, item.notes, item.photoUri, item.createdAt) == 1
+
+    suspend fun updateItemDetailsIfUnlocked(
+        itemId: Long,
+        question: String,
+        category: String,
+        severity: String,
+        deadlineDays: Int
+    ): Boolean = auditDao.updateItemDetailsIfUnlocked(itemId, question, category, severity, deadlineDays) == 1
 
     suspend fun getAllReferencedPhotoUris(): Set<String> = auditDao.getAllReferencedPhotoUris().toSet()
 

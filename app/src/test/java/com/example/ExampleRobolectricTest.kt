@@ -26,6 +26,7 @@ import com.example.util.InvalidBackupPasswordException
 import com.example.util.PdfReportGenerator
 import com.example.util.ZipBackupManager
 import java.io.File
+import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -157,16 +158,24 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `pdf branding helpers apply custom values and sensible defaults`() {
+  fun `pdf branding helpers apply custom values and localize defaults`() {
     val defaultBranding = BrandingConfig()
     assertEquals("ComplianceGuard", PdfReportGenerator.resolveHeaderTitle(defaultBranding))
     assertEquals(
       "Audit- und Prüfbericht  •  Erstellt am 28.12.2026 10:00",
-      PdfReportGenerator.resolveHeaderSubtitle(defaultBranding, "28.12.2026 10:00")
+      PdfReportGenerator.resolveHeaderSubtitle(defaultBranding, "28.12.2026 10:00", Locale.GERMAN)
     )
     assertEquals(
       "ComplianceGuard  •  Automatisch generierter Prüfbericht",
-      PdfReportGenerator.resolveFooterLabel(defaultBranding)
+      PdfReportGenerator.resolveFooterLabel(defaultBranding, Locale.GERMAN)
+    )
+    assertEquals(
+      "Audit & Inspection Report  •  Generated 28.12.2026 10:00",
+      PdfReportGenerator.resolveHeaderSubtitle(defaultBranding, "28.12.2026 10:00", Locale.ENGLISH)
+    )
+    assertEquals(
+      "ComplianceGuard  •  Locally generated inspection report",
+      PdfReportGenerator.resolveFooterLabel(defaultBranding, Locale.ENGLISH)
     )
 
     val customBranding = BrandingConfig(
@@ -176,11 +185,11 @@ class ExampleRobolectricTest {
     assertEquals("Alpha Gutachten GmbH", PdfReportGenerator.resolveHeaderTitle(customBranding))
     assertEquals(
       "Erstellt mit ComplianceGuard  •  28.12.2026 10:00",
-      PdfReportGenerator.resolveHeaderSubtitle(customBranding, "28.12.2026 10:00")
+      PdfReportGenerator.resolveHeaderSubtitle(customBranding, "28.12.2026 10:00", Locale.GERMAN)
     )
     assertEquals(
       "Alpha Gutachten GmbH • Vertraulich",
-      PdfReportGenerator.resolveFooterLabel(customBranding)
+      PdfReportGenerator.resolveFooterLabel(customBranding, Locale.GERMAN)
     )
   }
 
@@ -269,7 +278,14 @@ class ExampleRobolectricTest {
       logoPath = logoFile.absolutePath
     )
 
-    val packedCount = ZipBackupManager.writeZipBackup(context, zipUri, backupJson, branding)
+    val templatesJson = """{"templates":[{"id":"tpl_1","name":"BackupTpl","category":"General Operations","items":[{"question":"Q1"}]}]}"""
+    val packedCount = ZipBackupManager.writeZipBackup(
+      context = context,
+      targetUri = zipUri,
+      backupJson = backupJson,
+      branding = branding,
+      templatesJson = templatesJson
+    )
     assertEquals(1, packedCount)
     assertTrue(zipFile.exists() && zipFile.length() > 0L)
 
@@ -279,6 +295,9 @@ class ExampleRobolectricTest {
     assertEquals(1, result.restoredPhotosCount)
     assertEquals("Test GmbH", result.restoredCompanyName)
     assertEquals("Vertraulicher Bericht", result.restoredFooterText)
+    assertTrue(result.hasBrandingMetadata)
+    assertNotNull(result.restoredTemplatesJson)
+    assertTrue(result.restoredTemplatesJson!!.contains("BackupTpl"))
     assertNotNull(result.restoredLogoPath)
     assertTrue(File(result.restoredLogoPath!!).exists())
 
@@ -293,6 +312,7 @@ class ExampleRobolectricTest {
     assertNotNull(restoredFile)
     assertTrue(restoredFile!!.exists())
     assertTrue(restoredFile.readBytes().contentEquals(byteArrayOf(0x01, 0x02, 0x03, 0x04)))
+    assertTrue(EvidencePhotoStorage.sha256OfLocalFile(restoredPhotoUri).length == 64)
   }
 
   @Test
@@ -339,7 +359,7 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `checklist template store exports and imports json round trip`() {
+  fun `checklist template store deduplicates identical imports and adds new ones`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val store = ChecklistTemplateStore(context)
     store.saveTemplate(
@@ -359,12 +379,19 @@ class ExampleRobolectricTest {
     val exportedJson = store.exportTemplatesJson()
     assertTrue(exportedJson.contains("Brandschutz Export"))
 
-    val importedCount = store.importTemplatesJson(exportedJson)
+    // Re-importing the exact same template should deduplicate to 0 new templates
+    val duplicateCount = store.importTemplatesJson(exportedJson)
+    assertEquals(0, duplicateCount)
+
+    // Importing a template with new content adds it cleanly
+    val newJson = exportedJson.replace("Notausgang frei?", "Rauchmelder getestet?")
+    val importedCount = store.importTemplatesJson(newJson)
     assertEquals(1, importedCount)
 
     val allTemplates = store.loadTemplates()
     assertEquals(2, allTemplates.size)
     assertTrue(allTemplates[0].id != allTemplates[1].id)
+    assertEquals("Rauchmelder getestet?", allTemplates[0].items[0].question)
     assertEquals("Notausgang frei?", allTemplates[1].items[0].question)
   }
 
@@ -472,6 +499,24 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun `cleanupOldExportCaches deletes stale cache files and keeps recent ones`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
+    val staleFile = File(exportsDir, "old.pdf").apply {
+      writeBytes(byteArrayOf(1, 2))
+      setLastModified(1_000L)
+    }
+    val freshFile = File(exportsDir, "fresh.pdf").apply {
+      writeBytes(byteArrayOf(3, 4))
+    }
+
+    val deleted = EvidencePhotoStorage.cleanupOldExportCaches(context)
+    assertTrue(deleted >= 1)
+    assertFalse(staleFile.exists())
+    assertTrue(freshFile.exists())
+  }
+
+  @Test
   @Config(sdk = [36], qualifiers = "en")
   fun `english string resources load when locale is english`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
@@ -482,5 +527,7 @@ class ExampleRobolectricTest {
     assertEquals("Undo", context.getString(R.string.markup_undo))
     assertEquals("Report & PDF Export", context.getString(R.string.report_title))
     assertEquals("Biometric App Lock", context.getString(R.string.settings_biometric_title))
+    assertEquals("Verify integrity", context.getString(R.string.report_verify_integrity))
+    assertEquals("Sign here with your finger", context.getString(R.string.signature_placeholder))
   }
 }

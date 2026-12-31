@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,7 +46,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.data.BrandingConfig
-import com.example.monetization.EntitlementProvider
 import com.example.util.AppLockAvailability
 import com.example.util.AppLockHelper
 import com.example.util.DeadlineReminderHelper
@@ -54,7 +54,6 @@ import com.example.util.DeadlineReminderHelper
 @Composable
 fun BusinessSettingsScreen(
     brandingConfig: BrandingConfig,
-    entitlementProvider: EntitlementProvider,
     isBiometricLockEnabled: Boolean = false,
     onToggleBiometricLock: (Boolean) -> Unit = {},
     isRemindersEnabled: Boolean = false,
@@ -78,10 +77,10 @@ fun BusinessSettingsScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    var companyName by remember(brandingConfig.companyDisplayName) {
+    var companyName by rememberSaveable(brandingConfig.companyDisplayName) {
         mutableStateOf(brandingConfig.companyDisplayName)
     }
-    var footerText by remember(brandingConfig.reportFooterText) {
+    var footerText by rememberSaveable(brandingConfig.reportFooterText) {
         mutableStateOf(brandingConfig.reportFooterText)
     }
 
@@ -100,7 +99,10 @@ fun BusinessSettingsScreen(
             onSelectLogoUri(uri) { success ->
                 Toast.makeText(
                     context,
-                    if (success) "Firmenlogo gespeichert" else "Logo konnte nicht geladen werden",
+                    context.getString(
+                        if (success) R.string.settings_logo_saved_toast
+                        else R.string.settings_logo_error_toast
+                    ),
                     Toast.LENGTH_SHORT
                 ).show()
             }
@@ -112,12 +114,16 @@ fun BusinessSettingsScreen(
     ) { granted ->
         if (granted) {
             onToggleReminders(true)
-            Toast.makeText(context, "Frist-Erinnerungen aktiviert", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                context,
+                context.getString(R.string.settings_reminders_enabled_toast),
+                Toast.LENGTH_SHORT
+            ).show()
         } else {
             onToggleReminders(false)
             Toast.makeText(
                 context,
-                "Ohne Benachrichtigungsberechtigung können keine Erinnerungen angezeigt werden",
+                context.getString(R.string.settings_reminders_denied_toast),
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -204,7 +210,7 @@ fun BusinessSettingsScreen(
                                 if (enabled && lockAvailability != AppLockAvailability.AVAILABLE) {
                                     Toast.makeText(
                                         context,
-                                        "Sperre vorgemerkt – bitte zuerst PIN oder Biometrie in den Geräteeinstellungen einrichten.",
+                                        context.getString(R.string.settings_biometric_setup_hint),
                                         Toast.LENGTH_LONG
                                     ).show()
                                 }
@@ -342,7 +348,7 @@ fun BusinessSettingsScreen(
                         value = companyName,
                         onValueChange = { companyName = it.take(60) },
                         label = { Text(stringResource(R.string.settings_branding_company_label)) },
-                        placeholder = { Text("z. B. Mustermann Prüfservice GmbH") },
+                        placeholder = { Text(stringResource(R.string.settings_branding_company_placeholder)) },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -353,7 +359,7 @@ fun BusinessSettingsScreen(
                         value = footerText,
                         onValueChange = { footerText = it.take(90) },
                         label = { Text(stringResource(R.string.settings_branding_footer_label)) },
-                        placeholder = { Text("z. B. Internes Dokument • info@firma.de") },
+                        placeholder = { Text(stringResource(R.string.settings_branding_footer_placeholder)) },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -422,7 +428,11 @@ fun BusinessSettingsScreen(
                                 TextButton(
                                     onClick = {
                                         onClearLogo()
-                                        Toast.makeText(context, "Logo entfernt", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.settings_logo_removed_toast),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
                                     },
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
@@ -443,7 +453,11 @@ fun BusinessSettingsScreen(
                     Button(
                         onClick = {
                             onSaveBrandingText(companyName, footerText)
-                            Toast.makeText(context, "Branding gespeichert", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.settings_branding_saved_toast),
+                                Toast.LENGTH_SHORT
+                            ).show()
                         },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -503,23 +517,31 @@ fun BusinessSettingsScreen(
 
                     OutlinedButton(
                         onClick = {
-                            val inquiryText = buildString {
-                                appendLine("Anfrage zu ComplianceGuard (Pilot / White-Label / Team-Anpassung)")
-                                appendLine()
-                                appendLine("Unternehmen: ${companyName.ifBlank { "—" }}")
-                                appendLine("Anzahl Prüfer: ")
-                                appendLine("Branche / Anwendungsfall: ")
-                                appendLine("Gewünschte Funktionen (z. B. Branding, Checklisten, Support): ")
-                            }
+                            val inquiryText = context.getString(
+                                R.string.settings_foss_inquiry_body,
+                                companyName.ifBlank { "—" }
+                            )
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "Anfrage ComplianceGuard White-Label / B2B")
+                                putExtra(
+                                    Intent.EXTRA_SUBJECT,
+                                    context.getString(R.string.settings_foss_inquiry_subject)
+                                )
                                 putExtra(Intent.EXTRA_TEXT, inquiryText)
                             }
                             try {
-                                context.startActivity(Intent.createChooser(shareIntent, "B2B-Anfrage senden"))
+                                context.startActivity(
+                                    Intent.createChooser(
+                                        shareIntent,
+                                        context.getString(R.string.settings_foss_inquiry_chooser)
+                                    )
+                                )
                             } catch (_: Exception) {
-                                Toast.makeText(context, "Anfrage konnte nicht geteilt werden", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.settings_foss_inquiry_error),
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
                         },
                         modifier = Modifier
@@ -558,22 +580,22 @@ fun BusinessSettingsScreen(
                         )
                     }
                     Text(
-                        "• Dokumentationswerkzeug: ComplianceGuard unterstützt bei strukturierten Prüfungen und ersetzt keine Rechtsberatung oder amtliche Zertifizierung.",
+                        stringResource(R.string.settings_legal_1),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        "• Rein lokal & offline: Audits, Checklisten, Fotos, Signaturen, Vorlagen und Ihr optionales Firmenlogo bleiben ausschließlich lokal auf dem Gerät. Es besteht keine Internetberechtigung und keine Cloud-Übertragung.",
+                        stringResource(R.string.settings_legal_2),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        "• Manuelle Exporte: Daten verlassen das Gerät nur, wenn Sie selbst einen PDF-, CSV-, JSON- oder ZIP-Export teilen.",
+                        stringResource(R.string.settings_legal_3),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        "• Vor dem kommerziellen Einsatz: Ergänzen Sie Ihr Impressum sowie eine eigene Datenschutzerklärung für Ihren Betrieb.",
+                        stringResource(R.string.settings_legal_4),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -612,7 +634,11 @@ fun BusinessSettingsScreen(
                                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://buymeacoffee.com/tukori"))
                                 context.startActivity(intent)
                             } catch (_: Exception) {
-                                Toast.makeText(context, "Link konnte nicht geöffnet werden", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.settings_link_error),
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
                         },
                         modifier = Modifier

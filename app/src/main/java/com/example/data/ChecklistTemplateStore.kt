@@ -85,13 +85,37 @@ class ChecklistTemplateStore(context: Context) {
 
         val existing = loadTemplates()
         val existingIds = existing.map { it.id }.toMutableSet()
-        val mergedNew = parsed.map { template ->
-            val uniqueId = if (template.id in existingIds) UUID.randomUUID().toString() else template.id
-            existingIds.add(uniqueId)
-            template.copy(id = uniqueId)
+        val existingSignatures = existing.map { templateSignature(it) }.toMutableSet()
+        val mergedNew = buildList {
+            parsed.forEach { template ->
+                val sig = templateSignature(template)
+                if (sig in existingSignatures) {
+                    return@forEach
+                }
+                val uniqueTemplate = if (template.id in existingIds) {
+                    template.copy(id = UUID.randomUUID().toString())
+                } else {
+                    template
+                }
+                existingIds.add(uniqueTemplate.id)
+                existingSignatures.add(sig)
+                add(uniqueTemplate)
+            }
         }
-        persist(mergedNew + existing)
+        if (mergedNew.isNotEmpty()) {
+            persist(mergedNew + existing)
+        }
         return mergedNew.size
+    }
+
+    private fun templateSignature(template: CustomChecklistTemplate): String = buildString {
+        append(template.name.trim().lowercase())
+        append('|')
+        append(template.category.trim().lowercase())
+        append('|')
+        template.items.forEach { item ->
+            append(item.question.trim().lowercase()).append(';')
+        }
     }
 
     private fun persist(templates: List<CustomChecklistTemplate>) {

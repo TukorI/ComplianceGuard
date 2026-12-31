@@ -13,9 +13,11 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -26,11 +28,13 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -117,7 +121,14 @@ fun AuditDetailScreen(
     items: List<ChecklistItemEntity>,
     onBack: () -> Unit,
     onUpdateStatus: (ChecklistItemEntity, String, String) -> Unit,
-    onAddItem: (String, String, String) -> Unit,
+    onUpdateItemDetails: (
+        item: ChecklistItemEntity,
+        question: String,
+        category: String,
+        severity: String,
+        deadlineDays: Int
+    ) -> Unit = { _, _, _, _, _ -> },
+    onAddItem: (question: String, category: String, severity: String, deadlineDays: Int) -> Unit,
     onDeleteItem: (ChecklistItemEntity) -> Unit = {},
     onSaveTemplate: (name: String, category: String, items: List<ChecklistItemEntity>) -> Unit = { _, _, _ -> },
     onOpenAiScan: () -> Unit,
@@ -125,10 +136,11 @@ fun AuditDetailScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var showAddDialog by remember { mutableStateOf(false) }
-    var showSaveTemplateDialog by remember { mutableStateOf(false) }
-    var templateName by remember { mutableStateOf("") }
-    var selectedFilter by remember { mutableStateOf(ChecklistFilter.ALL) }
+    var showAddDialog by rememberSaveable { mutableStateOf(false) }
+    var showSaveTemplateDialog by rememberSaveable { mutableStateOf(false) }
+    var templateName by rememberSaveable { mutableStateOf("") }
+    var selectedFilterName by rememberSaveable { mutableStateOf(ChecklistFilter.ALL.name) }
+    val selectedFilter = ChecklistFilter.valueOf(selectedFilterName)
     var previewPhotoItem by remember { mutableStateOf<ChecklistItemEntity?>(null) }
     val isLocked = audit?.isLocked() == true
 
@@ -187,8 +199,15 @@ fun AuditDetailScreen(
                     IconButton(onClick = {
                         scope.launch {
                             try {
+                                val csvHeader = context.getString(R.string.detail_csv_header)
                                 val csvFile = withContext(Dispatchers.IO) {
-                                    writeCsvReportFile(context, audit, items)
+                                    writeCsvReportFile(
+                                        context = context,
+                                        audit = audit,
+                                        items = items,
+                                        headerRow = csvHeader,
+                                        daysLabel = { days -> context.getString(R.string.detail_csv_days, days) }
+                                    )
                                 }
                                 val csvUri = FileProvider.getUriForFile(
                                     context,
@@ -334,10 +353,18 @@ fun AuditDetailScreen(
                                 style = MaterialTheme.typography.bodyMedium
                             )
                             Text(
-                                stringResource(R.string.detail_score_suffix, audit?.complianceScore ?: 100),
+                                if (audit?.hasAssessedScore() == true) {
+                                    stringResource(R.string.detail_score_suffix, audit.complianceScore)
+                                } else {
+                                    stringResource(R.string.detail_score_unassessed)
+                                },
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
+                                color = if (audit?.hasAssessedScore() == true) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
@@ -392,19 +419,19 @@ fun AuditDetailScreen(
                 ) {
                     FilterChip(
                         selected = selectedFilter == ChecklistFilter.ALL,
-                        onClick = { selectedFilter = ChecklistFilter.ALL },
+                        onClick = { selectedFilterName = ChecklistFilter.ALL.name },
                         label = { Text(stringResource(R.string.detail_filter_all, items.size)) },
                         modifier = Modifier.testTag("checklist_filter_all")
                     )
                     FilterChip(
                         selected = selectedFilter == ChecklistFilter.PENDING,
-                        onClick = { selectedFilter = ChecklistFilter.PENDING },
+                        onClick = { selectedFilterName = ChecklistFilter.PENDING.name },
                         label = { Text(stringResource(R.string.detail_filter_pending, pendingCount)) },
                         modifier = Modifier.testTag("checklist_filter_pending")
                     )
                     FilterChip(
                         selected = selectedFilter == ChecklistFilter.FAILED,
-                        onClick = { selectedFilter = ChecklistFilter.FAILED },
+                        onClick = { selectedFilterName = ChecklistFilter.FAILED.name },
                         label = { Text(stringResource(R.string.detail_filter_failed, failedCount)) },
                         modifier = Modifier.testTag("checklist_filter_failed")
                     )
@@ -444,6 +471,7 @@ fun AuditDetailScreen(
                             item = item,
                             isLocked = isLocked,
                             onUpdateStatus = onUpdateStatus,
+                            onUpdateItemDetails = onUpdateItemDetails,
                             onDeleteItem = onDeleteItem,
                             onOpenPhotoPreview = { previewPhotoItem = it }
                         )
@@ -477,8 +505,8 @@ fun AuditDetailScreen(
     if (showAddDialog) {
         AddChecklistItemDialog(
             onDismiss = { showAddDialog = false },
-            onAdd = { q, cat, sev ->
-                onAddItem(q, cat, sev)
+            onAdd = { q, cat, sev, deadlineDays ->
+                onAddItem(q, cat, sev, deadlineDays)
                 showAddDialog = false
             }
         )
@@ -536,14 +564,22 @@ fun ChecklistItemCard(
     item: ChecklistItemEntity,
     isLocked: Boolean,
     onUpdateStatus: (ChecklistItemEntity, String, String) -> Unit,
+    onUpdateItemDetails: (
+        item: ChecklistItemEntity,
+        question: String,
+        category: String,
+        severity: String,
+        deadlineDays: Int
+    ) -> Unit = { _, _, _, _, _ -> },
     onDeleteItem: (ChecklistItemEntity) -> Unit = {},
     onOpenPhotoPreview: (ChecklistItemEntity) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var showEditNotes by remember { mutableStateOf(false) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
-    var notesText by remember(item.id, item.notes) { mutableStateOf(item.notes) }
+    var showEditNotes by rememberSaveable(item.id) { mutableStateOf(false) }
+    var showEditDetails by rememberSaveable(item.id) { mutableStateOf(false) }
+    var showDeleteConfirm by rememberSaveable(item.id) { mutableStateOf(false) }
+    var notesText by rememberSaveable(item.id, item.notes) { mutableStateOf(item.notes) }
 
     val speechLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -602,14 +638,14 @@ fun ChecklistItemCard(
         }
     }
 
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+    var pendingCameraPath by rememberSaveable(item.id) { mutableStateOf("") }
+    var pendingCameraUriStr by rememberSaveable(item.id) { mutableStateOf("") }
 
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
-        val capturedUri = pendingCameraUri
-        val tempFile = pendingCameraFile
+        val capturedUri = pendingCameraUriStr.takeIf { it.isNotBlank() }?.let(Uri::parse)
+        val tempFile = pendingCameraPath.takeIf { it.isNotBlank() }?.let(::File)
         if (success && capturedUri != null) {
             scope.launch {
                 val storedUri = withContext(Dispatchers.IO) {
@@ -636,15 +672,15 @@ fun ChecklistItemCard(
         } else {
             runCatching { tempFile?.delete() }
         }
-        pendingCameraUri = null
-        pendingCameraFile = null
+        pendingCameraPath = ""
+        pendingCameraUriStr = ""
     }
 
     fun launchCameraCapture() {
         try {
             val (file, uri) = EvidencePhotoStorage.createTempCameraUri(context)
-            pendingCameraFile = file
-            pendingCameraUri = uri
+            pendingCameraPath = file.absolutePath
+            pendingCameraUriStr = uri.toString()
             takePictureLauncher.launch(uri)
         } catch (_: Exception) {
             Toast.makeText(
@@ -771,25 +807,44 @@ fun ChecklistItemCard(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         FilterChip(
                             selected = item.status == "Passed",
-                            onClick = { onUpdateStatus(item, "Passed", item.notes) },
+                            onClick = {
+                                val next = if (item.status == "Passed") "Pending" else "Passed"
+                                onUpdateStatus(item, next, item.notes)
+                            },
                             label = { Text(stringResource(R.string.detail_chip_ok)) }
                         )
                         FilterChip(
                             selected = item.status == "Failed",
-                            onClick = { onUpdateStatus(item, "Failed", item.notes) },
+                            onClick = {
+                                val next = if (item.status == "Failed") "Pending" else "Failed"
+                                onUpdateStatus(item, next, item.notes)
+                            },
                             label = { Text(stringResource(R.string.detail_chip_failed)) }
                         )
                         FilterChip(
                             selected = item.status == "N/A",
-                            onClick = { onUpdateStatus(item, "N/A", item.notes) },
+                            onClick = {
+                                val next = if (item.status == "N/A") "Pending" else "N/A"
+                                onUpdateStatus(item, next, item.notes)
+                            },
                             label = { Text(stringResource(R.string.detail_chip_na)) }
                         )
+                        if (item.status != "Pending") {
+                            FilterChip(
+                                selected = false,
+                                onClick = { onUpdateStatus(item, "Pending", item.notes) },
+                                label = { Text(stringResource(R.string.detail_chip_reset)) },
+                                modifier = Modifier.testTag("checklist_reset_status_${item.id}")
+                            )
+                        }
                     }
 
                     Row(
@@ -847,6 +902,16 @@ fun ChecklistItemCard(
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
+                            IconButton(
+                                onClick = { showEditDetails = true },
+                                modifier = Modifier.testTag("checklist_edit_item_${item.id}")
+                            ) {
+                                Icon(
+                                    Icons.Default.Edit,
+                                    contentDescription = stringResource(R.string.detail_edit_item),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             IconButton(onClick = { showDeleteConfirm = true }) {
                                 Icon(
                                     Icons.Default.Delete,
@@ -866,6 +931,22 @@ fun ChecklistItemCard(
                 }
             }
         }
+    }
+
+    if (showEditDetails) {
+        ChecklistItemDetailsDialog(
+            dialogTitle = stringResource(R.string.detail_edit_dialog_title),
+            confirmLabel = stringResource(R.string.action_save),
+            initialQuestion = item.question,
+            initialCategory = item.category,
+            initialSeverity = item.severity,
+            initialDeadlineDays = item.deadlineDays,
+            onDismiss = { showEditDetails = false },
+            onConfirm = { q, cat, sev, deadlineDays ->
+                onUpdateItemDetails(item, q, cat, sev, deadlineDays)
+                showEditDetails = false
+            }
+        )
     }
 
     if (showDeleteConfirm) {
@@ -957,13 +1038,37 @@ fun ChecklistItemCard(
 @Composable
 fun AddChecklistItemDialog(
     onDismiss: () -> Unit,
-    onAdd: (question: String, category: String, severity: String) -> Unit
+    onAdd: (question: String, category: String, severity: String, deadlineDays: Int) -> Unit
+) {
+    val defaultCategory = stringResource(R.string.detail_add_category_default)
+    ChecklistItemDetailsDialog(
+        dialogTitle = stringResource(R.string.detail_add_dialog_title),
+        confirmLabel = stringResource(R.string.action_add),
+        initialQuestion = "",
+        initialCategory = defaultCategory,
+        initialSeverity = "Medium",
+        initialDeadlineDays = 14,
+        onDismiss = onDismiss,
+        onConfirm = onAdd
+    )
+}
+
+@Composable
+private fun ChecklistItemDetailsDialog(
+    dialogTitle: String,
+    confirmLabel: String,
+    initialQuestion: String,
+    initialCategory: String,
+    initialSeverity: String,
+    initialDeadlineDays: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (question: String, category: String, severity: String, deadlineDays: Int) -> Unit
 ) {
     val context = LocalContext.current
-    val defaultCategory = stringResource(R.string.detail_add_category_default)
-    var question by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf(defaultCategory) }
-    var severity by remember { mutableStateOf("Medium") }
+    var question by rememberSaveable { mutableStateOf(initialQuestion) }
+    var category by rememberSaveable { mutableStateOf(initialCategory) }
+    var severity by rememberSaveable { mutableStateOf(initialSeverity) }
+    var deadlineDays by rememberSaveable { mutableIntStateOf(initialDeadlineDays.coerceAtLeast(1)) }
 
     val questionSpeechLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -979,7 +1084,7 @@ fun AddChecklistItemDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.detail_add_dialog_title)) },
+        title = { Text(dialogTitle) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
@@ -1016,13 +1121,46 @@ fun AddChecklistItemDialog(
                     label = { Text(stringResource(R.string.detail_add_category_label)) },
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("Low", "Medium", "Critical").forEach { sev ->
-                        FilterChip(
-                            selected = severity == sev,
-                            onClick = { severity = sev },
-                            label = { Text(ComplianceLabels.severityLabel(sev)) }
-                        )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        stringResource(R.string.markup_severity),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("Low", "Medium", "High", "Critical").forEach { sev ->
+                            FilterChip(
+                                selected = severity == sev,
+                                onClick = { severity = sev },
+                                label = { Text(ComplianceLabels.severityLabel(sev)) }
+                            )
+                        }
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        stringResource(R.string.markup_deadline),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(1, 3, 7, 14, 30).forEach { days ->
+                            FilterChip(
+                                selected = deadlineDays == days,
+                                onClick = { deadlineDays = days },
+                                label = { Text(stringResource(R.string.markup_days_short, days)) }
+                            )
+                        }
                     }
                 }
             }
@@ -1031,12 +1169,12 @@ fun AddChecklistItemDialog(
             Button(
                 onClick = {
                     if (question.isNotBlank()) {
-                        onAdd(question, category, severity)
+                        onConfirm(question, category, severity, deadlineDays)
                     }
                 },
                 enabled = question.isNotBlank()
             ) {
-                Text(stringResource(R.string.action_add))
+                Text(confirmLabel)
             }
         },
         dismissButton = {

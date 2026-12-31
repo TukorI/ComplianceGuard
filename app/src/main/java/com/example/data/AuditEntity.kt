@@ -12,7 +12,7 @@ data class AuditEntity(
     val companyName: String,
     val createdAt: Long = System.currentTimeMillis(),
     val status: String = "In Progress", // "In Progress", "Abgeschlossen", "Archived"
-    val complianceScore: Int = 100, // percentage 0-100
+    val complianceScore: Int = UNASSESSED_SCORE, // -1 = not yet assessed, 0..100 = percentage
     val summaryNotes: String = "",
     val locationAddress: String = "",
     val executiveReport: String = "",
@@ -22,4 +22,9 @@ data class AuditEntity(
     val reportHash: String = ""
 ) {
     fun isLocked(): Boolean = status == "Abgeschlossen"
+    fun hasAssessedScore(): Boolean = complianceScore >= 0
+
+    companion object {
+        const val UNASSESSED_SCORE = -1
+    }
 }

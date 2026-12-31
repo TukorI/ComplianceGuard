@@ -40,12 +40,23 @@ class BrandingPreferences(private val context: Context) {
         return loadConfig()
     }
 
-    fun restoreFromBackup(companyName: String?, footerText: String?, logoPath: String?): BrandingConfig {
+    fun restoreFromBackup(
+        companyName: String?,
+        footerText: String?,
+        logoPath: String?,
+        clearMissingLogo: Boolean = false
+    ): BrandingConfig {
         val editor = prefs.edit()
         if (companyName != null) editor.putString(KEY_COMPANY_NAME, companyName.trim().take(60))
         if (footerText != null) editor.putString(KEY_FOOTER_TEXT, footerText.trim().take(90))
         if (!logoPath.isNullOrBlank() && File(logoPath).exists()) {
             editor.putString(KEY_LOGO_PATH, logoPath)
+        } else if (clearMissingLogo) {
+            val storedLogo = prefs.getString(KEY_LOGO_PATH, "").orEmpty()
+            if (storedLogo.isNotBlank()) {
+                runCatching { File(storedLogo).delete() }
+            }
+            editor.remove(KEY_LOGO_PATH)
         }
         editor.apply()
         return loadConfig()

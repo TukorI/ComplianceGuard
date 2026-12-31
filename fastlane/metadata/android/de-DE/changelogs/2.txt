@@ -1,0 +1,7 @@
+• 100 % offline & FOSS ohne Firebase oder Internetberechtigung
+• Vollbild-Fotobetrachter & Strich-Rückgängig im Foto-Markup
+• Prüfliste mit Fortschrittsbalken, Status-Filtern (Alle/Offen/Mängel) & UTF-8-CSV-Dateiexport
+• Automatische Bereinigung verwaister Beweisfotos beim Löschen
+• Autovervollständigung für Betriebe & JSON-Import/Export für Vorlagen
+• AES-256-verschlüsselte ZIP-Backups & Score-Verlaufsdiagramm
+• Vollständig zweisprachige Oberfläche (Deutsch & Englisch)

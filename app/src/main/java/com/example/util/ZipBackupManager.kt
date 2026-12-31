@@ -7,14 +7,17 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.OutputStream
+import java.io.PushbackInputStream
 import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
 import java.security.SecureRandom
+import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -30,27 +33,41 @@ data class ZipBackupImportResult(
     val restoredCompanyName: String?,
     val restoredFooterText: String?,
     val restoredLogoPath: String?,
+    val restoredTemplatesJson: String? = null,
+    val hasBrandingMetadata: Boolean = false,
     val wasEncrypted: Boolean = false
 )
 
-class EncryptedBackupPasswordRequiredException :
-    IllegalStateException("Dieses Backup ist passwortgeschützt. Bitte geben Sie das Passwort ein.")
+class EncryptedBackupPasswordRequiredException(
+    message: String = if (Locale.getDefault().language.equals("de", ignoreCase = true)) {
+        "Dieses Backup ist passwortgeschützt. Bitte geben Sie das Passwort ein."
+    } else {
+        "This backup is password-protected. Please enter the password."
+    }
+) : IllegalStateException(message)
 
-class InvalidBackupPasswordException :
-    IllegalStateException("Falsches Passwort oder beschädigte Backup-Datei.")
+class InvalidBackupPasswordException(
+    message: String = if (Locale.getDefault().language.equals("de", ignoreCase = true)) {
+        "Falsches Passwort oder beschädigte Backup-Datei."
+    } else {
+        "Wrong password or corrupted backup file."
+    }
+) : IllegalStateException(message)
 
 /**
- * Erstellt und liest vollständige ZIP-Backups (backup.json + Beweisfotos + optionales Branding/Logo).
- * Unterstützt optional eine AES-256-GCM-Verschlüsselung (PBKDF2WithHmacSHA256) rein mit Standard-Android-Kryptografie.
- * Schützt beim Import vor Zip-Slip-Pfadtraversal und übergroßen Einträgen.
+ * Creates and reads full ZIP backups (backup.json + templates.json + evidence photos + branding/logo).
+ * Supports streaming AES-256-GCM encryption (PBKDF2WithHmacSHA256) with low memory footprint
+ * and guards against Zip-Slip traversal and oversized archives.
  */
 object ZipBackupManager {
     private const val ENTRY_BACKUP_JSON = "backup.json"
+    private const val ENTRY_TEMPLATES_JSON = "templates.json"
     private const val ENTRY_BRANDING_JSON = "branding.json"
     private const val ENTRY_BRANDING_LOGO = "branding/company_logo.png"
     private const val DIR_EVIDENCE = "evidence"
     private const val MAX_ENTRY_BYTES = 25L * 1024L * 1024L // 25 MB per file safety cap
     private const val MAX_TOTAL_BYTES = 250L * 1024L * 1024L // 250 MB total safety cap
+    private const val IO_BUFFER_SIZE = 64 * 1024
 
     private val ENCRYPTED_MAGIC = "CGENC1".toByteArray(StandardCharsets.US_ASCII)
     private const val SALT_BYTES = 16
@@ -59,12 +76,15 @@ object ZipBackupManager {
     private const val PBKDF2_ITERATIONS = 120_000
     private const val KEY_BITS = 256
 
+    private fun isGerman(): Boolean = Locale.getDefault().language.equals("de", ignoreCase = true)
+
     fun writeZipBackup(
         context: Context,
         targetUri: Uri,
         backupJson: String,
         branding: BrandingConfig,
-        password: String = ""
+        password: String = "",
+        templatesJson: String = ""
     ): Int {
         val rewrittenRoot = JSONObject(backupJson)
         val auditsArray = rewrittenRoot.optJSONArray("audits") ?: JSONArray()
@@ -87,23 +107,35 @@ object ZipBackupManager {
         }
 
         val output = context.contentResolver.openOutputStream(targetUri)
-            ?: throw IllegalStateException("Ziel-Datei konnte nicht geöffnet werden.")
+            ?: throw IllegalStateException(
+                if (isGerman()) "Ziel-Datei konnte nicht geöffnet werden." else "Could not open destination file."
+            )
 
         if (password.isBlank()) {
             output.use { rawOut ->
                 ZipOutputStream(BufferedOutputStream(rawOut)).use { zos ->
-                    writeZipEntries(zos, rewrittenRoot, branding, filesToPack)
+                    writeZipEntries(zos, rewrittenRoot, branding, filesToPack, templatesJson)
                 }
             }
         } else {
-            val zipBuffer = ByteArrayOutputStream()
-            ZipOutputStream(BufferedOutputStream(zipBuffer)).use { zos ->
-                writeZipEntries(zos, rewrittenRoot, branding, filesToPack)
-            }
-            val encryptedBytes = encryptBytes(zipBuffer.toByteArray(), password)
-            output.use { rawOut ->
-                rawOut.write(encryptedBytes)
-                rawOut.flush()
+            val tmpDir = File(context.cacheDir, "backup_tmp").apply { mkdirs() }
+            val tempZip = File.createTempFile("cg_plain_", ".zip", tmpDir)
+            try {
+                FileOutputStream(tempZip).use { fos ->
+                    ZipOutputStream(BufferedOutputStream(fos)).use { zos ->
+                        writeZipEntries(zos, rewrittenRoot, branding, filesToPack, templatesJson)
+                    }
+                }
+                output.use { rawOut ->
+                    BufferedOutputStream(rawOut).use { bufferedOut ->
+                        FileInputStream(tempZip).use { plainIn ->
+                            encryptStream(plainIn, bufferedOut, password)
+                        }
+                        bufferedOut.flush()
+                    }
+                }
+            } finally {
+                runCatching { tempZip.delete() }
             }
         }
         return filesToPack.size
@@ -113,14 +145,22 @@ object ZipBackupManager {
         zos: ZipOutputStream,
         rewrittenRoot: JSONObject,
         branding: BrandingConfig,
-        filesToPack: Map<String, File>
+        filesToPack: Map<String, File>,
+        templatesJson: String
     ) {
         // 1. backup.json
         zos.putNextEntry(ZipEntry(ENTRY_BACKUP_JSON))
         zos.write(rewrittenRoot.toString(2).toByteArray(StandardCharsets.UTF_8))
         zos.closeEntry()
 
-        // 2. branding.json + optional logo
+        // 2. templates.json (custom checklist templates)
+        if (templatesJson.isNotBlank()) {
+            zos.putNextEntry(ZipEntry(ENTRY_TEMPLATES_JSON))
+            zos.write(templatesJson.toByteArray(StandardCharsets.UTF_8))
+            zos.closeEntry()
+        }
+
+        // 3. branding.json + optional logo
         val brandingJson = JSONObject()
             .put("companyDisplayName", branding.companyDisplayName)
             .put("reportFooterText", branding.reportFooterText)
@@ -137,7 +177,7 @@ object ZipBackupManager {
             }
         }
 
-        // 3. evidence photos
+        // 4. evidence photos
         filesToPack.forEach { (entryName, file) ->
             zos.putNextEntry(ZipEntry(entryName))
             file.inputStream().use { it.copyTo(zos) }
@@ -150,31 +190,67 @@ object ZipBackupManager {
         sourceUri: Uri,
         password: String = ""
     ): ZipBackupImportResult {
-        val rawBytes = context.contentResolver.openInputStream(sourceUri)?.use { input ->
-            readAllBounded(input, MAX_TOTAL_BYTES)
-        } ?: throw IllegalStateException("Backup-Datei konnte nicht geöffnet werden.")
+        val rawInput = context.contentResolver.openInputStream(sourceUri)
+            ?: throw IllegalStateException(
+                if (isGerman()) "Backup-Datei konnte nicht geöffnet werden." else "Could not open backup file."
+            )
 
-        val encrypted = hasEncryptedHeader(rawBytes)
-        val zipBytes = if (encrypted) {
-            if (password.isBlank()) {
-                throw EncryptedBackupPasswordRequiredException()
+        val tmpDir = File(context.cacheDir, "backup_tmp").apply { mkdirs() }
+        var tempDecryptedZip: File? = null
+        var encrypted = false
+
+        try {
+            val pushback = PushbackInputStream(BufferedInputStream(rawInput), ENCRYPTED_MAGIC.size)
+            val magicProbe = ByteArray(ENCRYPTED_MAGIC.size)
+            val probeRead = readFully(pushback, magicProbe)
+            encrypted = probeRead == ENCRYPTED_MAGIC.size && magicProbe.contentEquals(ENCRYPTED_MAGIC)
+
+            val zipStream: InputStream = if (encrypted) {
+                if (password.isBlank()) {
+                    pushback.close()
+                    throw EncryptedBackupPasswordRequiredException()
+                }
+                val decryptedFile = File.createTempFile("cg_dec_", ".zip", tmpDir)
+                tempDecryptedZip = decryptedFile
+                pushback.use { encIn ->
+                    FileOutputStream(decryptedFile).use { decOut ->
+                        BufferedOutputStream(decOut).use { bufferedDecOut ->
+                            decryptStreamAfterMagic(encIn, bufferedDecOut, password, MAX_TOTAL_BYTES)
+                            bufferedDecOut.flush()
+                        }
+                    }
+                }
+                BufferedInputStream(FileInputStream(decryptedFile))
+            } else {
+                if (probeRead > 0) {
+                    pushback.unread(magicProbe, 0, probeRead)
+                }
+                pushback
             }
-            decryptBytes(rawBytes, password)
-        } else {
-            rawBytes
-        }
 
+            return extractZipStream(context, zipStream, encrypted)
+        } finally {
+            runCatching { tempDecryptedZip?.delete() }
+        }
+    }
+
+    private fun extractZipStream(
+        context: Context,
+        zipInput: InputStream,
+        wasEncrypted: Boolean
+    ): ZipBackupImportResult {
         val evidenceDir = File(context.filesDir, DIR_EVIDENCE).apply { mkdirs() }
         val brandingDir = File(context.filesDir, "branding").apply { mkdirs() }
         val evidenceCanonical = evidenceDir.canonicalPath + File.separator
 
         var backupJsonText: String? = null
+        var templatesJsonText: String? = null
         var brandingJsonText: String? = null
         var restoredLogoPath: String? = null
         val restoredPhotoMap = mutableMapOf<String, String>()
         var totalBytesRead = 0L
 
-        ZipInputStream(BufferedInputStream(ByteArrayInputStream(zipBytes))).use { zis ->
+        ZipInputStream(zipInput).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
                 if (!entry.isDirectory) {
@@ -184,6 +260,11 @@ object ZipBackupManager {
                             val bytes = readBoundedBytes(zis, MAX_ENTRY_BYTES)
                             totalBytesRead += bytes.size
                             backupJsonText = String(bytes, StandardCharsets.UTF_8)
+                        }
+                        name == ENTRY_TEMPLATES_JSON -> {
+                            val bytes = readBoundedBytes(zis, MAX_ENTRY_BYTES)
+                            totalBytesRead += bytes.size
+                            templatesJsonText = String(bytes, StandardCharsets.UTF_8)
                         }
                         name == ENTRY_BRANDING_JSON -> {
                             val bytes = readBoundedBytes(zis, MAX_ENTRY_BYTES)
@@ -200,7 +281,9 @@ object ZipBackupManager {
                             val fileName = sanitizeFileName(name.removePrefix("$DIR_EVIDENCE/"))
                             val targetFile = File(evidenceDir, fileName)
                             if (!targetFile.canonicalPath.startsWith(evidenceCanonical)) {
-                                throw SecurityException("Ungültiger Dateipfad im Backup.")
+                                throw SecurityException(
+                                    if (isGerman()) "Ungültiger Dateipfad im Backup." else "Invalid file path in backup."
+                                )
                             }
                             val written = copyBoundedToFile(zis, targetFile, MAX_ENTRY_BYTES)
                             totalBytesRead += written
@@ -208,7 +291,9 @@ object ZipBackupManager {
                         }
                     }
                     if (totalBytesRead > MAX_TOTAL_BYTES) {
-                        throw IllegalStateException("Backup überschreitet das Größenlimit.")
+                        throw IllegalStateException(
+                            if (isGerman()) "Backup überschreitet das Größenlimit." else "Backup exceeds size limit."
+                        )
                     }
                 }
                 zis.closeEntry()
@@ -217,7 +302,9 @@ object ZipBackupManager {
         }
 
         val rawBackup = backupJsonText
-            ?: throw IllegalStateException("Im Backup fehlt die Datei backup.json.")
+            ?: throw IllegalStateException(
+                if (isGerman()) "Im Backup fehlt die Datei backup.json." else "Backup is missing backup.json."
+            )
 
         val root = JSONObject(rawBackup)
         val auditsArray = root.optJSONArray("audits") ?: JSONArray()
@@ -227,9 +314,13 @@ object ZipBackupManager {
             for (j in 0 until itemsArray.length()) {
                 val itemObj = itemsArray.optJSONObject(j) ?: continue
                 val zipEntryKey = itemObj.optString("photoZipEntry", "")
-                if (zipEntryKey.isNotBlank()) {
-                    restoredPhotoMap[zipEntryKey]?.let { restoredUri ->
-                        itemObj.put("photoUri", restoredUri)
+                val restoredUri = if (zipEntryKey.isNotBlank()) restoredPhotoMap[zipEntryKey] else null
+                if (restoredUri != null) {
+                    itemObj.put("photoUri", restoredUri)
+                } else {
+                    val existingUri = itemObj.optString("photoUri", "")
+                    if (existingUri.isNotBlank() && EvidencePhotoStorage.resolveLocalFile(existingUri) == null) {
+                        itemObj.put("photoUri", "")
                     }
                 }
             }
@@ -242,7 +333,9 @@ object ZipBackupManager {
             restoredCompanyName = brandingObj?.optString("companyDisplayName", ""),
             restoredFooterText = brandingObj?.optString("reportFooterText", ""),
             restoredLogoPath = restoredLogoPath,
-            wasEncrypted = encrypted
+            restoredTemplatesJson = templatesJsonText,
+            hasBrandingMetadata = brandingObj != null,
+            wasEncrypted = wasEncrypted
         )
     }
 
@@ -254,38 +347,82 @@ object ZipBackupManager {
         return true
     }
 
-    internal fun encryptBytes(plain: ByteArray, password: String): ByteArray {
+    private fun encryptStream(plainIn: InputStream, out: OutputStream, password: String) {
         val rng = SecureRandom()
         val salt = ByteArray(SALT_BYTES).also { rng.nextBytes(it) }
         val iv = ByteArray(IV_BYTES).also { rng.nextBytes(it) }
         val key = deriveAesKey(password, salt)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
-        val cipherText = cipher.doFinal(plain)
-        return ByteArrayOutputStream(ENCRYPTED_MAGIC.size + SALT_BYTES + IV_BYTES + cipherText.size).apply {
-            write(ENCRYPTED_MAGIC)
-            write(salt)
-            write(iv)
-            write(cipherText)
-        }.toByteArray()
+
+        out.write(ENCRYPTED_MAGIC)
+        out.write(salt)
+        out.write(iv)
+
+        val buffer = ByteArray(IO_BUFFER_SIZE)
+        while (true) {
+            val read = plainIn.read(buffer)
+            if (read <= 0) break
+            val encryptedChunk = cipher.update(buffer, 0, read)
+            if (encryptedChunk != null && encryptedChunk.isNotEmpty()) {
+                out.write(encryptedChunk)
+            }
+        }
+        val finalBlock = cipher.doFinal()
+        if (finalBlock != null && finalBlock.isNotEmpty()) {
+            out.write(finalBlock)
+        }
     }
 
-    internal fun decryptBytes(envelope: ByteArray, password: String): ByteArray {
-        val headerSize = ENCRYPTED_MAGIC.size + SALT_BYTES + IV_BYTES
-        if (!hasEncryptedHeader(envelope) || envelope.size <= headerSize) {
+    private fun decryptStreamAfterMagic(
+        encIn: InputStream,
+        plainOut: OutputStream,
+        password: String,
+        maxEncryptedBytes: Long
+    ) {
+        val salt = ByteArray(SALT_BYTES)
+        val iv = ByteArray(IV_BYTES)
+        if (readFully(encIn, salt) != SALT_BYTES || readFully(encIn, iv) != IV_BYTES) {
             throw InvalidBackupPasswordException()
         }
-        val salt = envelope.copyOfRange(ENCRYPTED_MAGIC.size, ENCRYPTED_MAGIC.size + SALT_BYTES)
-        val iv = envelope.copyOfRange(ENCRYPTED_MAGIC.size + SALT_BYTES, headerSize)
-        val cipherText = envelope.copyOfRange(headerSize, envelope.size)
-        return try {
+        try {
             val key = deriveAesKey(password, salt)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
-            cipher.doFinal(cipherText)
+
+            val buffer = ByteArray(IO_BUFFER_SIZE)
+            var totalRead = 0L
+            while (true) {
+                val read = encIn.read(buffer)
+                if (read <= 0) break
+                totalRead += read
+                if (totalRead > maxEncryptedBytes) {
+                    throw IllegalStateException(
+                        if (isGerman()) "Backup überschreitet das Größenlimit." else "Backup exceeds size limit."
+                    )
+                }
+                val plainChunk = cipher.update(buffer, 0, read)
+                if (plainChunk != null && plainChunk.isNotEmpty()) {
+                    plainOut.write(plainChunk)
+                }
+            }
+            val finalBlock = cipher.doFinal()
+            if (finalBlock != null && finalBlock.isNotEmpty()) {
+                plainOut.write(finalBlock)
+            }
         } catch (_: GeneralSecurityException) {
             throw InvalidBackupPasswordException()
         }
+    }
+
+    private fun readFully(input: InputStream, target: ByteArray): Int {
+        var offset = 0
+        while (offset < target.size) {
+            val read = input.read(target, offset, target.size - offset)
+            if (read <= 0) break
+            offset += read
+        }
+        return offset
     }
 
     private fun deriveAesKey(password: String, salt: ByteArray): SecretKeySpec {
@@ -303,20 +440,6 @@ object ZipBackupManager {
         return base.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "photo.jpg" }
     }
 
-    private fun readAllBounded(input: InputStream, maxBytes: Long): ByteArray {
-        val out = ByteArrayOutputStream()
-        val buffer = ByteArray(8192)
-        var total = 0L
-        while (true) {
-            val read = input.read(buffer)
-            if (read <= 0) break
-            total += read
-            if (total > maxBytes) throw IllegalStateException("Backup überschreitet das Größenlimit.")
-            out.write(buffer, 0, read)
-        }
-        return out.toByteArray()
-    }
-
     private fun readBoundedBytes(zis: ZipInputStream, maxBytes: Long): ByteArray {
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(8192)
@@ -325,7 +448,11 @@ object ZipBackupManager {
             val read = zis.read(buffer)
             if (read <= 0) break
             total += read
-            if (total > maxBytes) throw IllegalStateException("Backup-Eintrag zu groß.")
+            if (total > maxBytes) {
+                throw IllegalStateException(
+                    if (isGerman()) "Backup-Eintrag zu groß." else "Backup entry too large."
+                )
+            }
             out.write(buffer, 0, read)
         }
         return out.toByteArray()
@@ -341,7 +468,9 @@ object ZipBackupManager {
                 total += read
                 if (total > maxBytes) {
                     runCatching { target.delete() }
-                    throw IllegalStateException("Backup-Eintrag zu groß.")
+                    throw IllegalStateException(
+                        if (isGerman()) "Backup-Eintrag zu groß." else "Backup entry too large."
+                    )
                 }
                 out.write(buffer, 0, read)
             }

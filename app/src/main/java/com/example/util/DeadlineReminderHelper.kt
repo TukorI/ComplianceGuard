@@ -16,6 +16,7 @@ import com.example.R
 import com.example.data.AuditEntity
 import com.example.data.ChecklistItemEntity
 import com.example.ui.screens.buildSortedDefects
+import java.util.Locale
 
 data class ReminderSummary(
     val overdueCount: Int,
@@ -26,8 +27,8 @@ data class ReminderSummary(
 )
 
 /**
- * Rein lokale Frist-Erinnerungen ohne Google Play Services oder Exact-Alarm-Berechtigungen.
- * Standardmäßig deaktiviert (Opt-in).
+ * Purely local deadline reminders without cloud services or exact alarm permissions.
+ * Disabled by default (opt-in).
  */
 object DeadlineReminderHelper {
     private const val PREFS_NAME = "compliance_guard_reminders"
@@ -36,6 +37,9 @@ object DeadlineReminderHelper {
     private const val CHANNEL_ID = "deadline_reminders"
     private const val NOTIFICATION_ID = 4102
     private const val MILLIS_PER_DAY = 86_400_000L
+
+    private fun isGerman(locale: Locale = Locale.getDefault()): Boolean =
+        locale.language.equals("de", ignoreCase = true)
 
     fun isEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -63,7 +67,8 @@ object DeadlineReminderHelper {
         audits: List<AuditEntity>,
         failedItems: List<ChecklistItemEntity>,
         nowMillis: Long = System.currentTimeMillis(),
-        dueSoonDays: Long = 3L
+        dueSoonDays: Long = 3L,
+        locale: Locale = Locale.getDefault()
     ): ReminderSummary? {
         val sorted = buildSortedDefects(audits, failedItems, nowMillis)
         if (sorted.isEmpty()) return null
@@ -73,15 +78,28 @@ object DeadlineReminderHelper {
         if (overdue == 0 && dueSoon == 0) return null
 
         val mostUrgent = sorted.first()
-        val title = when {
-            overdue > 0 -> "Überfällige Mängel ($overdue)"
-            else -> "Bald fällige Mängel ($dueSoon)"
+        val german = isGerman(locale)
+        val title = if (german) {
+            if (overdue > 0) "Überfällige Mängel ($overdue)" else "Bald fällige Mängel ($dueSoon)"
+        } else {
+            if (overdue > 0) "Overdue defects ($overdue)" else "Defects due soon ($dueSoon)"
         }
-        val parts = buildList {
-            if (overdue > 0) add("$overdue überfällig")
-            if (dueSoon > 0) add("$dueSoon in den nächsten $dueSoonDays Tagen fällig")
+        val parts = if (german) {
+            buildList {
+                if (overdue > 0) add("$overdue überfällig")
+                if (dueSoon > 0) add("$dueSoon in den nächsten $dueSoonDays Tagen fällig")
+            }
+        } else {
+            buildList {
+                if (overdue > 0) add("$overdue overdue")
+                if (dueSoon > 0) add("$dueSoon due within $dueSoonDays days")
+            }
         }
-        val message = "${parts.joinToString(", ")}. Nächster Punkt: ${mostUrgent.item.question.take(60)}"
+        val message = if (german) {
+            "${parts.joinToString(", ")}. Nächster Punkt: ${mostUrgent.item.question.take(60)}"
+        } else {
+            "${parts.joinToString(", ")}. Next item: ${mostUrgent.item.question.take(60)}"
+        }
         return ReminderSummary(
             overdueCount = overdue,
             dueSoonCount = dueSoon,
@@ -96,12 +114,17 @@ object DeadlineReminderHelper {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
             val existing = manager.getNotificationChannel(CHANNEL_ID)
             if (existing == null) {
+                val german = isGerman()
                 val channel = NotificationChannel(
                     CHANNEL_ID,
-                    "Mängelfrist-Erinnerungen",
+                    if (german) "Mängelfrist-Erinnerungen" else "Defect deadline reminders",
                     NotificationManager.IMPORTANCE_DEFAULT
                 ).apply {
-                    description = "Informiert lokal über überfällige oder bald fällige Prüfpunkte."
+                    description = if (german) {
+                        "Informiert lokal über überfällige oder bald fällige Prüfpunkte."
+                    } else {
+                        "Notifies locally about overdue or upcoming checklist defects."
+                    }
                 }
                 manager.createNotificationChannel(channel)
             }
@@ -134,12 +157,17 @@ object DeadlineReminderHelper {
         nowMillis: Long = System.currentTimeMillis()
     ): Boolean {
         if (!hasNotificationPermission(context)) return false
+        val german = isGerman()
         val summary = buildReminderSummary(audits, failedItems, nowMillis)
             ?: ReminderSummary(
                 overdueCount = 0,
                 dueSoonCount = 0,
-                title = "Frist-Erinnerungen aktiv",
-                message = "Aktuell gibt es keine überfälligen oder in den nächsten 3 Tagen fälligen Mängel.",
+                title = if (german) "Frist-Erinnerungen aktiv" else "Deadline reminders active",
+                message = if (german) {
+                    "Aktuell gibt es keine überfälligen oder in den nächsten 3 Tagen fälligen Mängel."
+                } else {
+                    "There are currently no overdue defects or defects due within 3 days."
+                },
                 mostUrgentAuditId = 0L
             )
         return postNotification(context, summary)
@@ -149,7 +177,7 @@ object DeadlineReminderHelper {
         return try {
             ensureChannel(context)
             val intent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                 if (summary.mostUrgentAuditId > 0L) {
                     putExtra(EXTRA_AUDIT_ID, summary.mostUrgentAuditId)
                 }
@@ -161,7 +189,7 @@ object DeadlineReminderHelper {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_notification_reminder)
                 .setContentTitle(summary.title)
                 .setContentText(summary.message)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(summary.message))

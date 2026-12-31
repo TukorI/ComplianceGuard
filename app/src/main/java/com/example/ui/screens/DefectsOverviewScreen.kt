@@ -56,7 +56,8 @@ internal fun buildSortedDefects(
     val auditsById = audits.associateBy { it.id }
     return failedItems.mapNotNull { item ->
         val audit = auditsById[item.auditId] ?: return@mapNotNull null
-        val dueAt = audit.createdAt + (item.deadlineDays.coerceAtLeast(0) * MILLIS_PER_DAY)
+        val baseTime = if (item.createdAt > 0L) item.createdAt else audit.createdAt
+        val dueAt = baseTime + (item.deadlineDays.coerceAtLeast(0) * MILLIS_PER_DAY)
         val remainingMs = dueAt - nowMillis
         val daysRemaining = ceil(remainingMs.toDouble() / MILLIS_PER_DAY.toDouble()).toLong()
         DefectEntry(

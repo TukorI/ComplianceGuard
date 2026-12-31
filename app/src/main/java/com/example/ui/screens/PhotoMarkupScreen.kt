@@ -11,6 +11,7 @@ import android.graphics.Path as AndroidPath
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.view.MotionEvent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -18,7 +19,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,7 +32,9 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -42,10 +44,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -55,14 +58,16 @@ import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.util.ComplianceLabels
 import com.example.util.EvidencePhotoStorage
+import org.json.JSONArray
 import java.io.File
+import java.io.FileOutputStream
 import kotlin.math.min
 
 private const val MAX_BITMAP_DIMENSION_PX = 1600
 
 /**
- * Renders view-space strokes onto a mutable ARGB_8888 copy of [source],
- * accounting for [ContentScale.Fit] letterboxing so marks align with what the user drew.
+ * Renders normalized [0..1] strokes onto a mutable ARGB_8888 copy of [source]
+ * so annotations stay aligned across screen rotations and aspect ratios.
  */
 fun renderAnnotatedBitmap(
     source: Bitmap,
@@ -114,9 +119,41 @@ fun renderAnnotatedBitmap(
     return safeSource
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+private fun encodeStrokes(strokes: List<List<Offset>>): String {
+    if (strokes.isEmpty()) return ""
+    val root = JSONArray()
+    strokes.forEach { stroke ->
+        val pts = JSONArray()
+        stroke.forEach { pt ->
+            pts.put(JSONArray().put(pt.x.toDouble()).put(pt.y.toDouble()))
+        }
+        root.put(pts)
+    }
+    return root.toString()
+}
+
+private fun decodeStrokes(raw: String): List<List<Offset>> {
+    if (raw.isBlank()) return emptyList()
+    return runCatching {
+        val root = JSONArray(raw)
+        buildList {
+            for (i in 0 until root.length()) {
+                val pts = root.optJSONArray(i) ?: continue
+                val stroke = buildList {
+                    for (j in 0 until pts.length()) {
+                        val pt = pts.optJSONArray(j) ?: continue
+                        add(Offset(pt.optDouble(0, 0.0).toFloat(), pt.optDouble(1, 0.0).toFloat()))
+                    }
+                }
+                if (stroke.isNotEmpty()) add(stroke)
+            }
+        }
+    }.getOrDefault(emptyList())
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
-fun AiScanScreen(
+fun PhotoMarkupScreen(
     auditId: Long,
     onBack: () -> Unit,
     onSaveFinding: (
@@ -130,87 +167,121 @@ fun AiScanScreen(
     ) -> Unit
 ) {
     val context = LocalContext.current
+    val hostView = LocalView.current
+
+    var cachedPhotoPath by rememberSaveable { mutableStateOf("") }
+    var strokesJson by rememberSaveable { mutableStateOf("") }
+    var findingTitle by rememberSaveable { mutableStateOf("") }
+    var findingNotes by rememberSaveable { mutableStateOf("") }
+    var selectedSeverity by rememberSaveable { mutableStateOf("High") }
+    var selectedDeadlineDays by rememberSaveable { mutableIntStateOf(7) }
+    var pendingCameraPath by rememberSaveable { mutableStateOf("") }
+    var pendingCameraUriStr by rememberSaveable { mutableStateOf("") }
+
     var originalBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
-    var strokes by remember { mutableStateOf<List<List<Offset>>>(emptyList()) }
+    var strokes by remember { mutableStateOf(decodeStrokes(strokesJson)) }
     var currentStroke by remember { mutableStateOf<List<Offset>>(emptyList()) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
-    var findingTitle by remember { mutableStateOf("") }
-    var findingNotes by remember { mutableStateOf("") }
-    var selectedSeverity by remember { mutableStateOf("High") }
-    var selectedDeadlineDays by remember { mutableStateOf(7) }
     var isSaving by remember { mutableStateOf(false) }
 
-    fun loadBitmapFromUri(uri: Uri) {
-        loadError = null
-        originalBitmap = try {
-            val decoded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
-                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                    decoder.isMutableRequired = true
-                    val maxSide = maxOf(info.size.width, info.size.height)
-                    if (maxSide > MAX_BITMAP_DIMENSION_PX) {
-                        val ratio = MAX_BITMAP_DIMENSION_PX.toFloat() / maxSide.toFloat()
-                        decoder.setTargetSize(
-                            (info.size.width * ratio).toInt().coerceAtLeast(1),
-                            (info.size.height * ratio).toInt().coerceAtLeast(1)
-                        )
-                    }
-                }
-            } else {
-                @Suppress("DEPRECATION")
-                val raw = MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
-                val maxSide = maxOf(raw.width, raw.height)
+    fun decodeScaled(uri: Uri): Bitmap {
+        val decoded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.isMutableRequired = true
+                val maxSide = maxOf(info.size.width, info.size.height)
                 if (maxSide > MAX_BITMAP_DIMENSION_PX) {
                     val ratio = MAX_BITMAP_DIMENSION_PX.toFloat() / maxSide.toFloat()
-                    Bitmap.createScaledBitmap(
-                        raw,
-                        (raw.width * ratio).toInt().coerceAtLeast(1),
-                        (raw.height * ratio).toInt().coerceAtLeast(1),
-                        true
+                    decoder.setTargetSize(
+                        (info.size.width * ratio).toInt().coerceAtLeast(1),
+                        (info.size.height * ratio).toInt().coerceAtLeast(1)
                     )
-                } else {
-                    raw
                 }
             }
-            decoded.copy(Bitmap.Config.ARGB_8888, true)
-        } catch (e: Exception) {
-            loadError = "Foto konnte nicht geladen werden: ${e.localizedMessage ?: "Unbekannter Fehler"}"
-            null
+        } else {
+            @Suppress("DEPRECATION")
+            val raw = MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
+            val maxSide = maxOf(raw.width, raw.height)
+            if (maxSide > MAX_BITMAP_DIMENSION_PX) {
+                val ratio = MAX_BITMAP_DIMENSION_PX.toFloat() / maxSide.toFloat()
+                Bitmap.createScaledBitmap(
+                    raw,
+                    (raw.width * ratio).toInt().coerceAtLeast(1),
+                    (raw.height * ratio).toInt().coerceAtLeast(1),
+                    true
+                )
+            } else {
+                raw
+            }
         }
-        strokes = emptyList()
-        currentStroke = emptyList()
+        return decoded.copy(Bitmap.Config.ARGB_8888, true)
+    }
+
+    // Restore bitmap from cache path after configuration changes (rotation)
+    LaunchedEffect(cachedPhotoPath) {
+        if (cachedPhotoPath.isNotBlank() && originalBitmap == null) {
+            val file = File(cachedPhotoPath)
+            if (file.exists()) {
+                originalBitmap = runCatching { decodeScaled(Uri.fromFile(file)) }.getOrNull()
+            }
+        }
+    }
+
+    fun loadAndCachePhoto(uri: Uri) {
+        loadError = null
+        try {
+            val bitmap = decodeScaled(uri)
+            val tmpDir = File(context.cacheDir, "camera").apply { mkdirs() }
+            if (cachedPhotoPath.isNotBlank()) {
+                runCatching { File(cachedPhotoPath).delete() }
+            }
+            val tmpFile = File(tmpDir, "markup_draft_${auditId}_${System.currentTimeMillis()}.jpg")
+            FileOutputStream(tmpFile).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+            }
+            cachedPhotoPath = tmpFile.absolutePath
+            originalBitmap = bitmap
+            strokes = emptyList()
+            strokesJson = ""
+            currentStroke = emptyList()
+        } catch (e: Exception) {
+            loadError = context.getString(R.string.markup_load_error, e.localizedMessage ?: "?")
+            originalBitmap = null
+        }
+    }
+
+    fun updateStrokes(next: List<List<Offset>>) {
+        strokes = next
+        strokesJson = encodeStrokes(next)
     }
 
     val galleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
-            loadBitmapFromUri(uri)
+            loadAndCachePhoto(uri)
         }
     }
-
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
 
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
-        val capturedUri = pendingCameraUri
-        val tempFile = pendingCameraFile
+        val tempFile = pendingCameraPath.takeIf { it.isNotBlank() }?.let(::File)
+        val capturedUri = pendingCameraUriStr.takeIf { it.isNotBlank() }?.let(Uri::parse)
         if (success && capturedUri != null) {
-            loadBitmapFromUri(capturedUri)
+            loadAndCachePhoto(capturedUri)
         }
         runCatching { tempFile?.delete() }
-        pendingCameraUri = null
-        pendingCameraFile = null
+        pendingCameraPath = ""
+        pendingCameraUriStr = ""
     }
 
     fun launchCamera() {
         try {
             val (file, uri) = EvidencePhotoStorage.createTempCameraUri(context)
-            pendingCameraFile = file
-            pendingCameraUri = uri
+            pendingCameraPath = file.absolutePath
+            pendingCameraUriStr = uri.toString()
             takePictureLauncher.launch(uri)
         } catch (_: Exception) {
             Toast.makeText(
@@ -232,6 +303,14 @@ fun AiScanScreen(
                 context.getString(R.string.detail_camera_permission_needed),
                 Toast.LENGTH_SHORT
             ).show()
+        }
+    }
+
+    // Convert normalized [0..1] strokes to view coordinates when drawing or exporting
+    fun denormalize(normalized: List<List<Offset>>, size: IntSize): List<List<Offset>> {
+        if (size.width <= 0 || size.height <= 0) return emptyList()
+        return normalized.map { stroke ->
+            stroke.map { pt -> Offset(pt.x * size.width, pt.y * size.height) }
         }
     }
 
@@ -323,30 +402,45 @@ fun AiScanScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .onSizeChanged { canvasSize = it }
-                                .pointerInput(bitmap) {
-                                    detectDragGestures(
-                                        onDragStart = { offset ->
-                                            currentStroke = listOf(offset)
-                                        },
-                                        onDrag = { change, _ ->
-                                            change.consume()
-                                            currentStroke = currentStroke + change.position
-                                        },
-                                        onDragEnd = {
+                                .pointerInteropFilter { event ->
+                                    val w = canvasSize.width.toFloat()
+                                    val h = canvasSize.height.toFloat()
+                                    if (w <= 0f || h <= 0f) return@pointerInteropFilter false
+                                    val normPt = Offset(
+                                        (event.x / w).coerceIn(0f, 1f),
+                                        (event.y / h).coerceIn(0f, 1f)
+                                    )
+                                    when (event.actionMasked) {
+                                        MotionEvent.ACTION_DOWN -> {
+                                            hostView.parent?.requestDisallowInterceptTouchEvent(true)
+                                            currentStroke = listOf(normPt)
+                                            true
+                                        }
+                                        MotionEvent.ACTION_MOVE -> {
+                                            hostView.parent?.requestDisallowInterceptTouchEvent(true)
+                                            currentStroke = currentStroke + normPt
+                                            true
+                                        }
+                                        MotionEvent.ACTION_UP -> {
+                                            hostView.parent?.requestDisallowInterceptTouchEvent(false)
                                             if (currentStroke.isNotEmpty()) {
-                                                strokes = strokes + listOf(currentStroke)
+                                                updateStrokes(strokes + listOf(currentStroke))
                                                 currentStroke = emptyList()
                                             }
-                                        },
-                                        onDragCancel = {
-                                            currentStroke = emptyList()
+                                            true
                                         }
-                                    )
+                                        MotionEvent.ACTION_CANCEL -> {
+                                            hostView.parent?.requestDisallowInterceptTouchEvent(false)
+                                            currentStroke = emptyList()
+                                            true
+                                        }
+                                        else -> false
+                                    }
                                 }
                         ) {
                             Image(
                                 bitmap = bitmap.asImageBitmap(),
-                                contentDescription = "Markiertes Beweisfoto",
+                                contentDescription = stringResource(R.string.markup_photo_desc),
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -359,17 +453,21 @@ fun AiScanScreen(
                                     join = StrokeJoin.Round
                                 )
                                 (strokes + listOfNotNull(currentStroke.takeIf { it.isNotEmpty() }))
-                                    .forEach { pts ->
-                                        if (pts.size >= 2) {
+                                    .forEach { normPts ->
+                                        if (normPts.size >= 2) {
                                             val path = Path().apply {
-                                                moveTo(pts[0].x, pts[0].y)
-                                                for (i in 1 until pts.size) {
-                                                    lineTo(pts[i].x, pts[i].y)
+                                                moveTo(normPts[0].x * size.width, normPts[0].y * size.height)
+                                                for (i in 1 until normPts.size) {
+                                                    lineTo(normPts[i].x * size.width, normPts[i].y * size.height)
                                                 }
                                             }
                                             drawPath(path = path, color = Color.Red, style = strokeStyle)
-                                        } else if (pts.size == 1) {
-                                            drawCircle(color = Color.Red, radius = 3.dp.toPx(), center = pts[0])
+                                        } else if (normPts.size == 1) {
+                                            drawCircle(
+                                                color = Color.Red,
+                                                radius = 3.dp.toPx(),
+                                                center = Offset(normPts[0].x * size.width, normPts[0].y * size.height)
+                                            )
                                         }
                                     }
                             }
@@ -415,7 +513,7 @@ fun AiScanScreen(
                     OutlinedButton(
                         onClick = {
                             if (strokes.isNotEmpty()) {
-                                strokes = strokes.dropLast(1)
+                                updateStrokes(strokes.dropLast(1))
                             }
                             currentStroke = emptyList()
                         },
@@ -431,7 +529,7 @@ fun AiScanScreen(
                     }
                     OutlinedButton(
                         onClick = {
-                            strokes = emptyList()
+                            updateStrokes(emptyList())
                             currentStroke = emptyList()
                         },
                         enabled = strokes.isNotEmpty(),
@@ -501,14 +599,15 @@ fun AiScanScreen(
                     val bitmap = originalBitmap ?: return@Button
                     if (isSaving || findingTitle.isBlank()) return@Button
                     isSaving = true
-                    val allStrokes = if (currentStroke.isNotEmpty()) {
+                    val allNormalized = if (currentStroke.isNotEmpty()) {
                         strokes + listOf(currentStroke)
                     } else {
                         strokes
                     }
+                    val viewStrokes = denormalize(allNormalized, canvasSize)
                     val annotatedBitmap = renderAnnotatedBitmap(
                         source = bitmap,
-                        strokes = allStrokes,
+                        strokes = viewStrokes,
                         canvasSize = canvasSize
                     )
                     onSaveFinding(
@@ -521,6 +620,10 @@ fun AiScanScreen(
                     ) { success ->
                         isSaving = false
                         if (success) {
+                            if (cachedPhotoPath.isNotBlank()) {
+                                runCatching { File(cachedPhotoPath).delete() }
+                                cachedPhotoPath = ""
+                            }
                             Toast.makeText(
                                 context,
                                 context.getString(R.string.markup_save_success),

@@ -9,13 +9,15 @@ import android.os.Build
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Kopiert ausgewählte oder aufgenommene Beweisfotos in den internen App-Speicher,
- * damit sie auch nach einem App-Neustart zuverlässig geladen werden.
+ * Stores selected or captured evidence photos in app-private storage,
+ * handles safe cleanup, image dimension queries, and file hashing.
  */
 object EvidencePhotoStorage {
     private const val MAX_DIMENSION_PX = 1600
@@ -32,9 +34,49 @@ object EvidencePhotoStorage {
         if (photoUri.isBlank()) return null
         val parsed = runCatching { Uri.parse(photoUri) }.getOrNull() ?: return null
         return when (parsed.scheme) {
-            "file" -> parsed.path?.let(::File)?.takeIf { it.exists() }
-            null -> File(photoUri).takeIf { it.exists() }
+            "file" -> parsed.path?.let(::File)?.takeIf { it.exists() && it.isFile }
+            null -> File(photoUri).takeIf { it.exists() && it.isFile }
             else -> null
+        }
+    }
+
+    fun readImageDimensions(context: Context, photoUri: String): Pair<Int, Int>? {
+        if (photoUri.isBlank()) return null
+        return try {
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            val localFile = resolveLocalFile(photoUri)
+            if (localFile != null) {
+                BitmapFactory.decodeFile(localFile.absolutePath, options)
+            } else {
+                context.contentResolver.openInputStream(Uri.parse(photoUri))?.use { input ->
+                    BitmapFactory.decodeStream(input, null, options)
+                }
+            }
+            if (options.outWidth > 0 && options.outHeight > 0) {
+                options.outWidth to options.outHeight
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun sha256OfLocalFile(photoUri: String): String {
+        val file = resolveLocalFile(photoUri) ?: return ""
+        return try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            FileInputStream(file).use { input ->
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    digest.update(buffer, 0, read)
+                }
+            }
+            digest.digest().joinToString("") { "%02x".format(it) }
+        } catch (_: Exception) {
+            ""
         }
     }
 
@@ -65,6 +107,28 @@ object EvidencePhotoStorage {
             }
         }
         return deletedCount
+    }
+
+    fun cleanupOldExportCaches(
+        context: Context,
+        maxAgeMillis: Long = 24L * 60L * 60L * 1000L,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Int {
+        val dirs = listOf("reports", "exports", "camera", "backup_tmp")
+        var deleted = 0
+        dirs.forEach { name ->
+            val dir = File(context.cacheDir, name)
+            if (dir.exists() && dir.isDirectory) {
+                dir.listFiles()?.forEach { file ->
+                    if (file.isFile && (nowMillis - file.lastModified()) > maxAgeMillis) {
+                        if (runCatching { file.delete() }.getOrDefault(false)) {
+                            deleted++
+                        }
+                    }
+                }
+            }
+        }
+        return deleted
     }
 
     fun loadScaledBitmap(context: Context, photoUri: String, maxDimensionPx: Int = 360): Bitmap? {
